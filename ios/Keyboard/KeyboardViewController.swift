@@ -57,6 +57,12 @@ final class KeyboardViewController: UIInputViewController {
         refreshUI()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 屏幕底部边缘的系统手势会延迟按键按下，关闭延迟让底行按键和中间按键一样跟手
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         sync.disconnect()
@@ -92,29 +98,18 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func wireCallbacks() {
+        topBar.onOpenSettings = { [weak self] in self?.openHostApp() }
         topBar.onToggleScheme = { [weak self] in self?.toggleScheme() }
         topBar.onSelectCandidate = { [weak self] idx in self?.selectCandidate(idx) }
-        topBar.onToggleExpandCandidates = { [weak self] in
-            guard let self else { return }
-            self.keyboardView.setPage(self.keyboardView.currentPage == .candidates ? .qwerty : .candidates)
-            self.refreshUI()
-        }
+        topBar.onToggleExpandCandidates = { [weak self] in self?.togglePanel(.candidates) }
         topBar.onTapClipboardSuggestion = { [weak self] text in
             guard let self else { return }
-            self.textDocumentProxy.insertText(text)
-            self.clipSuggestion = nil
-            self.dismissedClipTS = QiStore.latestClip?.ts ?? Int64(Date().timeIntervalSince1970 * 1000)
-            self.refreshUI()
+            self.handleDirectText(text)
+            self.dismissClipSuggestion()
         }
-        topBar.onToggleEmoji = { [weak self] in
-            guard let self else { return }
-            self.keyboardView.setPage(self.keyboardView.currentPage == .emoji ? .qwerty : .emoji)
-        }
-        topBar.onToggleClipboardPanel = { [weak self] in
-            guard let self else { return }
-            self.keyboardView.setPage(self.keyboardView.currentPage == .clipboard ? .qwerty : .clipboard)
-            self.refreshUI()
-        }
+        topBar.onCloseClipboardSuggestion = { [weak self] in self?.dismissClipSuggestion() }
+        topBar.onToggleEmoji = { [weak self] in self?.togglePanel(.emoji) }
+        topBar.onToggleClipboardPanel = { [weak self] in self?.togglePanel(.clipboard) }
         topBar.onDismissKeyboard = { [weak self] in self?.dismissKeyboard() }
 
         keyboardView.onLetter = { [weak self] letter in self?.handleLetter(letter) }
@@ -127,8 +122,18 @@ final class KeyboardViewController: UIInputViewController {
             self.currentSnapshot = self.engine.toggleAsciiMode()
             self.refreshUI()
         }
-        keyboardView.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
+        keyboardView.globeTarget = (self, #selector(handleInputModeList(from:with:)))
+        keyboardView.canSlideCursor = { [weak self] in !(self?.currentSnapshot.isComposing ?? false) }
+        keyboardView.onMoveCursor = { [weak self] delta in
+            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
+        }
         keyboardView.onSelectCandidate = { [weak self] idx in self?.selectCandidate(idx) }
+        keyboardView.onPageChange = { [weak self] _ in self?.refreshUI() }
+        keyboardView.onPasteClipboard = { [weak self] in
+            guard let self, let t = QiStore.latestClip?.text, !t.isEmpty else { return }
+            self.handleDirectText(t)
+            self.keyboardView.closePanel()
+        }
         keyboardView.onRefreshClipboard = { [weak self] in
             guard let self else { return }
             if self.hasFullAccess {
@@ -140,10 +145,41 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func togglePanel(_ panel: KeyboardPage) {
+        if keyboardView.currentPage == panel {
+            keyboardView.closePanel()
+        } else {
+            keyboardView.setPage(panel)
+        }
+    }
+
+    private func dismissClipSuggestion() {
+        clipSuggestion = nil
+        dismissedClipTS = QiStore.latestClip?.ts ?? Int64(Date().timeIntervalSince1970 * 1000)
+        refreshUI()
+    }
+
+    // 键盘左上角齿轮：通过 yiqi://settings 唤起一炁主 App 的设置页
+    private func openHostApp() {
+        guard let url = URL(string: "yiqi://settings") else { return }
+        var responder: UIResponder? = self
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        while let r = responder {
+            if r is UIApplication, r.responds(to: selector) {
+                typealias OpenURL = @convention(c) (AnyObject, Selector, URL, NSDictionary, Any?) -> Void
+                let imp = r.method(for: selector)
+                unsafeBitCast(imp, to: OpenURL.self)(r, selector, url, NSDictionary(), nil)
+                return
+            }
+            responder = r.next
+        }
+        extensionContext?.open(url, completionHandler: nil)
+    }
+
     private func loadRecentCachedClip() {
         guard let cached = QiStore.latestClip, !cached.text.isEmpty else { return }
         let ageMs = Int64(Date().timeIntervalSince1970 * 1000) - cached.ts
-        if ageMs < 100_000 && cached.ts != dismissedClipTS {
+        if ageMs < KeyboardTheme.clipboardSuggestionTimeout && cached.ts != dismissedClipTS {
             clipSuggestion = cached.text
         }
     }
@@ -213,20 +249,23 @@ final class KeyboardViewController: UIInputViewController {
         }
         currentSnapshot = snap
         if !snap.isComposing && keyboardView.currentPage == .candidates {
-            keyboardView.setPage(.qwerty)
+            keyboardView.closePanel()
         }
         refreshUI()
     }
 
+    // C6: 回车键文案随输入框类型变化，与安卓 enterLabels 一致
     private var returnKeyLabel: String {
+        let key: String
         switch textDocumentProxy.returnKeyType {
-        case .go: return "前往"
-        case .done: return "完成"
-        case .next: return "下一步"
-        case .search, .google, .yahoo: return "搜索"
-        case .send: return "发送"
-        default: return "换行"
+        case .go, .route, .join: key = "go"
+        case .done, .continue: key = "done"
+        case .next: key = "next"
+        case .search, .google, .yahoo: key = "search"
+        case .send: key = "send"
+        default: key = "default"
         }
+        return KeyboardLayout.enterLabels[key] ?? "换行"
     }
 
     private func refreshUI() {
@@ -237,6 +276,7 @@ final class KeyboardViewController: UIInputViewController {
         )
         keyboardView.configure(
             asciiMode: currentSnapshot.asciiMode,
+            schemeTitle: currentSnapshot.schema.title,
             returnLabel: returnKeyLabel,
             showGlobe: needsInputModeSwitchKey,
             candidates: currentSnapshot.candidates,

@@ -260,7 +260,7 @@ patch("app/src/main/AndroidManifest.xml",
 # C2, C3: 设置入口
 patch("app/src/main/AndroidManifest.xml",
       '        <activity\n            android:name=".ui.setup.SetupActivity"',
-      '        <activity\n            android:name=".qi.QiSyncActivity"\n            android:exported="false" />\n\n'
+      '        <activity\n            android:name=".qi.QiSyncActivity"\n            android:launchMode="singleTop"\n            android:exported="false" />\n\n'
       '        <activity\n            android:name=".ui.setup.SetupActivity"')
 patch("app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt",
       "        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {\n",
@@ -306,6 +306,44 @@ patch("app/src/main/java/com/osfans/trime/ui/main/MainActivity.kt",
       "                testInputPanel?.show(window)\n"
       "            },\n"
       "        )\n")
+
+# C2, C6: 完成首次两步引导后，桌面图标与键盘齿轮都直接打开一炁设置页，不再经过同文的设置列表；
+# 只有一炁设置页里的「更多键盘设置」会进入同文的子页面，返回时直接回到一炁设置页
+MA = "app/src/main/java/com/osfans/trime/ui/main/MainActivity.kt"
+patch(MA,
+      "        if (SetupActivity.shouldShowUp()) {\n            startActivity<SetupActivity>()\n            finish()\n            return\n        }\n",
+      "        if (SetupActivity.shouldShowUp()) {\n            startActivity<SetupActivity>()\n            finish()\n            return\n        }\n"
+      "        if (intent?.action != Intent.ACTION_RUN) {\n"
+      "            startActivity(\n"
+      "                Intent(this, com.osfans.trime.qi.QiSyncActivity::class.java)\n"
+      "                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),\n"
+      "            )\n"
+      "            finish()\n"
+      "            return\n"
+      "        }\n")
+patch(MA, "    private lateinit var navController: NavController\n",
+      "    private lateinit var navController: NavController\n    private var qiSubPage = false\n")
+patch(MA, "            dest.label?.let { viewModel.setToolbarTitle(it.toString()) }\n",
+      "            if (qiSubPage && dest.hasRoute<NavigationRoute.Main>()) {\n"
+      "                finish()\n"
+      "                return@addOnDestinationChangedListener\n"
+      "            }\n"
+      "            dest.label?.let { viewModel.setToolbarTitle(it.toString()) }\n")
+patch(MA, "                navController.navigate(route)\n",
+      "                navController.navigate(route)\n                qiSubPage = true\n")
+patch(MA,
+      "            Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {\n                startActivity<SetupActivity>()\n            }\n",
+      "            Intent.ACTION_MAIN -> {\n"
+      "                if (SetupActivity.shouldShowUp()) {\n"
+      "                    startActivity<SetupActivity>()\n"
+      "                } else {\n"
+      "                    startActivity(\n"
+      "                        Intent(this, com.osfans.trime.qi.QiSyncActivity::class.java)\n"
+      "                            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),\n"
+      "                    )\n"
+      "                }\n"
+      "                finish()\n"
+      "            }\n")
 
 KB = "app/src/main/java/com/osfans/trime/ime/keyboard/"
 patch(KB + "Keyboard.kt", "    fun resetShift() {\n",
@@ -384,7 +422,7 @@ keys = section("preset_keys", "preset_keyboards").replace("preset_keys:\n", """p
   Qi_backspace: {label: 'ic@qi_backspace', repeatable: true, send: BackSpace}
   Qi_space: {label: 空格, functional: false, send: space}
   Qi_emoji: {label: 'ic@qi_emoji', send: FUNCTION, command: liquid_keyboard, option: "表情"}
-  Qi_lq_exit: {label: '←', send: FUNCTION, command: liquid_keyboard, option: "-1"}
+  Qi_lq_exit: {label: 'ic@qi_back', send: FUNCTION, command: liquid_keyboard, option: "-1"}
 """, 1)
 liquid = section("liquid_keyboard", "android_keys")
 liquid = (ROOT / "theme/yiqi.liquid.yaml").read_text() + liquid[liquid.index("\n  tabs:\n") + 1:]
@@ -395,6 +433,27 @@ theme = ((ROOT / "theme/yiqi.head.yaml").read_text() + "\n"
          + (ROOT / "theme/yiqi.tail.yaml").read_text())
 (T / "app/src/main/assets/shared/yiqi.trime.yaml").write_text(theme)
 # C2: 表情面板：格子无底色，列数按屏幕宽度均分，右侧不留白
+# C6: 表情等面板底栏（fixed_key_bar）也用 QiIcons 画「返回 / 退格」图标，不再把 ic@ 标签当文字显示
+patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidLayout.kt",
+      '                        ui.mainText.text = presetKey?.label ?: ""\n',
+      '                        val qiIcon = presetKey?.label?.takeIf { it.startsWith("ic@") }?.removePrefix("ic@")\n'
+      '                            ?.takeIf { com.osfans.trime.qi.QiIcons.has(it) }\n'
+      '                        ui.mainText.text = if (qiIcon != null) "" else presetKey?.label ?: ""\n'
+      '                        if (qiIcon != null) {\n'
+      '                            ui.root.minimumWidth = (ui.mainText.textSize * 2.4f).toInt()\n'
+      '                            ui.root.foreground = object : android.graphics.drawable.Drawable() {\n'
+      '                                override fun draw(canvas: android.graphics.Canvas) {\n'
+      '                                    com.osfans.trime.qi.QiIcons.draw(\n'
+      '                                        canvas, qiIcon, bounds.exactCenterX(), bounds.exactCenterY(),\n'
+      '                                        ui.mainText.textSize * 1.2f, ui.mainText.currentTextColor,\n'
+      '                                    )\n'
+      '                                }\n'
+      '                                override fun setAlpha(alpha: Int) {}\n'
+      '                                override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}\n'
+      '                                @Deprecated("Deprecated in Java")\n'
+      '                                override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT\n'
+      '                            }\n'
+      '                        }\n')
 patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidItemUi.kt",
       '            "key_back_color",\n', '            "liquid_key_back_color",\n', count=2)
 patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidAdapter.kt",

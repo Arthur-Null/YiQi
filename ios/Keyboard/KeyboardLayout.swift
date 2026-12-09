@@ -1,0 +1,194 @@
+import CoreGraphics
+
+enum KeyboardPage: Equatable {
+    case qwerty, digits, number, symbols, emoji, clipboard, candidates
+
+    var isKeyGrid: Bool { [.qwerty, .digits, .number, .symbols].contains(self) }
+}
+
+enum KeyStyle { case normal, fn, accent }
+
+enum KeyIcon { case shift, shiftOnce, shiftLock, backspace, emoji, pad, globe, back }
+
+enum KeyAction: Equatable {
+    case letter(String)
+    case text(String)
+    case shift, backspace, space, returnKey, toggleAscii, globe
+    case page(KeyboardPage)
+    case previousPage
+    case command(String)
+}
+
+struct KeySpec {
+    var action: KeyAction
+    var label: String = ""
+    var asciiLabel: String?
+    var hint: String?
+    var asciiHint: String?
+    var asciiText: String?
+    var icon: KeyIcon?
+    var width: CGFloat
+    var style: KeyStyle = .normal
+
+    var slidesCursor: Bool {
+        switch action {
+        case .letter, .space: return true
+        default: return false
+        }
+    }
+}
+
+enum RowItem {
+    case key(KeySpec)
+    case spacer(CGFloat)
+
+    var width: CGFloat {
+        switch self {
+        case .key(let k): return k.width
+        case .spacer(let w): return w
+        }
+    }
+}
+
+// C2, C3, C6: iOS 键盘布局逐项对齐 design/mobile-keyboard.json（安卓冻结 V1），宽度为整行百分比。
+enum KeyboardLayout {
+    private static func letters(_ pairs: [(String, String)]) -> [RowItem] {
+        pairs.map { .key(KeySpec(action: .letter($0.0), label: $0.0.uppercased(), hint: $0.1, width: 10)) }
+    }
+
+    private static func texts(_ list: [String], width: CGFloat) -> [RowItem] {
+        list.map { .key(KeySpec(action: .text($0), label: $0, width: width)) }
+    }
+
+    private static let backspace = KeySpec(action: .backspace, icon: .backspace, width: 13.5, style: .fn)
+    private static func returnKey(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .returnKey, width: w, style: .fn)) }
+    private static func back(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .page(.qwerty), label: "返回", width: w, style: .accent)) }
+
+    static func rows(for page: KeyboardPage, showGlobe: Bool) -> [[RowItem]] {
+        switch page {
+        case .qwerty: return qwerty(showGlobe: showGlobe)
+        case .digits: return digits
+        case .number: return number
+        case .symbols: return symbols
+        case .emoji, .clipboard, .candidates: return []
+        }
+    }
+
+    static func qwerty(showGlobe: Bool) -> [[RowItem]] {
+        var bottom: [RowItem] = []
+        if showGlobe {
+            bottom.append(.key(KeySpec(action: .page(.digits), label: "123", width: 11, style: .fn)))
+            bottom.append(.key(KeySpec(action: .globe, icon: .globe, width: 8, style: .fn)))
+        } else {
+            bottom.append(.key(KeySpec(action: .page(.digits), label: "123", width: 19, style: .fn)))
+        }
+        bottom += [
+            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", hint: "。", asciiHint: ".", asciiText: ",", width: 10)),
+            .key(KeySpec(action: .space, width: 38)),
+            .key(KeySpec(action: .toggleAscii, width: 11, style: .fn)),
+            returnKey(22),
+        ]
+        return [
+            letters([("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
+                     ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0")]),
+            [.spacer(5)] + letters([("a", "-"), ("s", "/"), ("d", ":"), ("f", ";"), ("g", "("),
+                                    ("h", ")"), ("j", "~"), ("k", "“"), ("l", "”")]) + [.spacer(5)],
+            [.key(KeySpec(action: .shift, icon: .shift, width: 13.5, style: .fn)), .spacer(1.5)]
+                + letters([("z", "@"), ("x", "."), ("c", "#"), ("v", "、"), ("b", "?"), ("n", "!"), ("m", "…")])
+                + [.spacer(1.5), .key(backspace)],
+            bottom,
+        ]
+    }
+
+    static let digits: [[RowItem]] = [
+        texts(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], width: 10),
+        [
+            .key(KeySpec(action: .text("-"), label: "-", width: 10)),
+            .key(KeySpec(action: .text("/"), label: "/", width: 10)),
+            .key(KeySpec(action: .text(":"), label: ":", width: 10)),
+            .key(KeySpec(action: .text("～"), label: "～", asciiLabel: "~", asciiText: "~", width: 10)),
+            .key(KeySpec(action: .text("("), label: "(", width: 10)),
+            .key(KeySpec(action: .text(")"), label: ")", width: 10)),
+            .key(KeySpec(action: .text("…"), label: "…", width: 10)),
+            .key(KeySpec(action: .text("@"), label: "@", width: 10)),
+            .key(KeySpec(action: .text("“"), label: "“", width: 10)),
+            .key(KeySpec(action: .text("”"), label: "”", width: 10)),
+        ],
+        [
+            .key(KeySpec(action: .page(.symbols), label: "符号", width: 13, style: .fn)),
+            .spacer(2.5),
+            .key(KeySpec(action: .text("。"), label: "。", asciiLabel: ".", asciiText: ".", width: 11.5)),
+            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", asciiText: ",", width: 11.5)),
+            .key(KeySpec(action: .text("、"), label: "、", width: 11.5)),
+            .key(KeySpec(action: .text("？"), label: "?", asciiText: "?", width: 11.5)),
+            .key(KeySpec(action: .text("！"), label: "!", asciiText: "!", width: 11.5)),
+            .key(KeySpec(action: .text("."), label: ".", width: 11.5)),
+            .spacer(2.5),
+            .key(KeySpec(action: .backspace, icon: .backspace, width: 13, style: .fn)),
+        ],
+        [
+            back(14),
+            .key(KeySpec(action: .page(.emoji), icon: .emoji, width: 9.5, style: .fn)),
+            .key(KeySpec(action: .page(.number), icon: .pad, width: 9.5, style: .fn)),
+            .key(KeySpec(action: .space, label: "空格", width: 45)),
+            returnKey(22),
+        ],
+    ]
+
+    static let number: [[RowItem]] = [
+        [
+            .key(KeySpec(action: .text("@"), label: "@", width: 18, style: .fn)),
+        ] + texts(["1", "2", "3"], width: 21) + [
+            .key(KeySpec(action: .backspace, icon: .backspace, width: 19, style: .fn)),
+        ],
+        [
+            .key(KeySpec(action: .text("%"), label: "%", width: 18, style: .fn)),
+        ] + texts(["4", "5", "6"], width: 21) + [
+            .key(KeySpec(action: .space, label: "空格", width: 19)),
+        ],
+        [
+            .key(KeySpec(action: .text("-"), label: "-", hint: "+", width: 18, style: .fn)),
+        ] + texts(["7", "8", "9"], width: 21) + [
+            .key(KeySpec(action: .page(.emoji), icon: .emoji, width: 19)),
+        ],
+        [
+            back(18),
+            .key(KeySpec(action: .page(.symbols), label: "符号", width: 21)),
+            .key(KeySpec(action: .text("0"), label: "0", width: 21)),
+            .key(KeySpec(action: .text("."), label: ".", width: 21)),
+            returnKey(19),
+        ],
+    ]
+
+    static let symbols: [[RowItem]] = [
+        texts(["_", "—", ";", "|", "%", "+", "-", "×", "÷", "="], width: 10),
+        texts(["【", "】", "{", "}", "《", "》", "#", "$", "&", "·"], width: 10),
+        [.key(KeySpec(action: .page(.digits), label: "123", width: 13.5, style: .fn)), .spacer(1.5)]
+            + texts(["「", "」", "<", ">", "^", "*"], width: 11.6)
+            + [.spacer(1.5), .key(backspace)],
+        [
+            back(14),
+            .key(KeySpec(action: .space, label: "空格", width: 64)),
+            returnKey(22),
+        ],
+    ]
+
+    // 表情 / 剪贴板 / 展开候选面板底栏：← | 空格 | 退格
+    static let panelFooter: [RowItem] = [
+        .key(KeySpec(action: .previousPage, icon: .back, width: 20, style: .fn)),
+        .key(KeySpec(action: .space, label: "空格", width: 60)),
+        .key(KeySpec(action: .backspace, icon: .backspace, width: 20, style: .fn)),
+    ]
+
+    // 剪贴板面板底栏：← | 同步 | 粘贴全文
+    static let clipboardFooter: [RowItem] = [
+        .key(KeySpec(action: .previousPage, icon: .back, width: 20, style: .fn)),
+        .key(KeySpec(action: .command("sync"), label: "同步", width: 24, style: .fn)),
+        .key(KeySpec(action: .command("paste"), label: "粘贴全文", width: 56, style: .accent)),
+    ]
+
+    static let enterLabels: [String: String] = [
+        "go": "前往", "done": "完成", "next": "下一步", "pre": "上一步",
+        "search": "搜索", "send": "发送", "default": "换行",
+    ]
+}

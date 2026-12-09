@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+// C6: 设置页品牌色与连接状态圆点取自 design/tokens.json，与键盘和其他端一致，自动跟随深浅色。
+extension Color {
+    private static func token(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
+    }
+
+    static let qiCanvas = token(0xF2F3F7, 0x121214)
+    static let qiCard = token(0xFFFFFF, 0x1E1E21)
+    static let qiAccent = token(0x2FB36D, 0x2BAA66)
+    static let qiConnected = token(0x2FB36D, 0x3CC87D)
+    static let qiWarning = token(0xE68A00, 0xE68A00)
+    static let qiInactive = token(0x8E8E93, 0x8E8E93)
+}
+
 struct ContentView: View {
     @ObservedObject var model: AppModel
     @State private var confirmLeave = false
@@ -20,9 +38,10 @@ struct ContentView: View {
                                 UIApplication.shared.open(u.download)
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(Color(red: 0.32, green: 0.69, blue: 0.50))
+                            .tint(.qiAccent)
                         }
                     }
+                    .listRowBackground(Color.qiCard)
                 }
 
                 // C1: 首次启用引导，帮助普通用户快速打开系统键盘与完全访问权限
@@ -39,10 +58,11 @@ struct ContentView: View {
                                 }
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(Color(red: 0.32, green: 0.69, blue: 0.50))
+                            .tint(.qiAccent)
                         }
                         .padding(.vertical, 4)
                     }
+                    .listRowBackground(Color.qiCard)
                 }
 
                 // C2: 界面可见可点的输入方式切换
@@ -56,12 +76,13 @@ struct ContentView: View {
                 } footer: {
                     Text("打字时也可以点键盘右上方的「双 / 全」图标随时切换。")
                 }
+                .listRowBackground(Color.qiCard)
 
                 // C3, C5, C7: 剪贴板同步
                 Section {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(model.status == .connected ? .green : (model.status == .unpaired ? .gray : .orange))
+                            .fill(model.status == .connected ? Color.qiConnected : (model.status == .unpaired ? Color.qiInactive : Color.qiWarning))
                             .frame(width: 8, height: 8)
                         Text(model.status.label)
                         Spacer()
@@ -109,13 +130,14 @@ struct ContentView: View {
                     }
 
                     if let m = model.message {
-                        Text(m).font(.callout).foregroundStyle(.orange)
+                        Text(m).font(.callout).foregroundStyle(Color.qiWarning)
                     }
                 } header: {
                     Text("剪贴板同步")
                 } footer: {
                     Text("同步后，在电脑上复制的文字会加密传到手机：打开键盘时顶部会出现这段文字，点一下即可输入；也可以在输入框长按「粘贴」。手机上复制的文字同样会出现在电脑上。")
                 }
+                .listRowBackground(Color.qiCard)
 
                 Section {
                     HStack {
@@ -129,8 +151,12 @@ struct ContentView: View {
                         Text(m).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .listRowBackground(Color.qiCard)
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.qiCanvas)
             .navigationTitle("一炁输入法")
+            .tint(.qiAccent)
             .alert("让这台手机退出同步组？", isPresented: $confirmLeave) {
                 Button("退出", role: .destructive) { model.leave() }
                 Button("取消", role: .cancel) {}

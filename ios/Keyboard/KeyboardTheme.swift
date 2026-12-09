@@ -1,6 +1,6 @@
 import UIKit
 
-// C6: 与安卓版一炁键盘（微信输入法风格）一致的浅色 / 深色配色，自动跟随系统深浅色切换。
+// C6: 与安卓版一炁键盘（微信输入法风格）一致的浅色 / 深色配色与尺寸，取自 design/tokens.json 的 mobileKeyboard，自动跟随系统深浅色切换。
 enum KeyboardTheme {
     private static func dynamic(light: UInt32, dark: UInt32) -> UIColor {
         UIColor { traits in
@@ -8,12 +8,12 @@ enum KeyboardTheme {
         }
     }
 
-    private static func color(_ hex: UInt32) -> UIColor {
+    static func color(_ hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
         UIColor(
             red: CGFloat((hex >> 16) & 0xFF) / 255.0,
             green: CGFloat((hex >> 8) & 0xFF) / 255.0,
             blue: CGFloat(hex & 0xFF) / 255.0,
-            alpha: 1.0
+            alpha: alpha
         )
     }
 
@@ -23,9 +23,29 @@ enum KeyboardTheme {
     static let fnBack = dynamic(light: 0xC8CDD6, dark: 0x343437)
     static let fnHighlight = dynamic(light: 0xB8BEC8, dark: 0x2A2A2D)
     static let accentBack = dynamic(light: 0x2FB36D, dark: 0x2BAA66)
+    static let accentHighlight = dynamic(light: 0x27975C, dark: 0x228F55)
     static let accentText = UIColor.white
     static let text = dynamic(light: 0x1F1F1F, dark: 0xF5F5F7)
-    static let hint = dynamic(light: 0x8A8A8E, dark: 0xA6A6AC)
+    static let hint = dynamic(light: 0x8E929B, dark: 0xA6A6AC)
     static let candidateHighlight = dynamic(light: 0x2FB36D, dark: 0x3CC87D)
     static let pillBack = dynamic(light: 0xFFFFFF, dark: 0x2E2E30)
+
+    static let keyCornerRadius: CGFloat = 6
+    static let clipboardPillRadius: CGFloat = 16
+    static let topBarHeight: CGFloat = 42
+    static let keyHeight: CGFloat = 44
+    static let horizontalGap: CGFloat = 5
+    static let verticalGap: CGFloat = 9
+    static let longPress: TimeInterval = 0.42
+    static let clipboardSuggestionTimeout: Int64 = 100_000
+
+    /// iOS 26 起滚动视图默认在边缘加模糊渐隐；候选栏只有一行高，上下两条模糊带会把整行候选糊掉，键盘里一律关闭。
+    static func disableEdgeEffects(_ scroll: UIScrollView) {
+        if #available(iOS 26.0, *) {
+            scroll.topEdgeEffect.isHidden = true
+            scroll.bottomEdgeEffect.isHidden = true
+            scroll.leftEdgeEffect.isHidden = true
+            scroll.rightEdgeEffect.isHidden = true
+        }
+    }
 }

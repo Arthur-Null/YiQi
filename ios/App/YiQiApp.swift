@@ -121,6 +121,8 @@ struct YiQiApp: App {
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { model.onBecomeActive() }
                 }
+                // 键盘左上角齿轮通过 yiqi://settings 唤起本页
+                .onOpenURL { _ in model.onBecomeActive() }
         }
     }
 }

@@ -1,46 +1,145 @@
 import UIKit
 
-enum KeyboardPage {
-    case qwerty, numbers, symbols, emoji, clipboard, candidates
+// C6: 单个按键：圆角 6pt、底部 1pt 阴影；按下只换底色，标签 / 图标原地刷新，不重建视图。
+final class KeyCell: UIView {
+    let spec: KeySpec
+    let mainLabel = UILabel()
+    let hintLabel = UILabel()
+    private let iconView = UIImageView()
+    private(set) var icon: KeyIcon?
+
+    var pressed = false { didSet { if pressed != oldValue { updateBackground() } } }
+    var enabled = true { didSet { alpha = enabled ? 1 : 0.45 } }
+
+    init(spec: KeySpec) {
+        self.spec = spec
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        layer.cornerRadius = KeyboardTheme.keyCornerRadius
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowOpacity = 0.13
+        layer.shadowRadius = 0
+
+        mainLabel.textAlignment = .center
+        mainLabel.adjustsFontSizeToFitWidth = true
+        mainLabel.minimumScaleFactor = 0.6
+        hintLabel.textAlignment = .center
+        hintLabel.font = .systemFont(ofSize: 9)
+        hintLabel.textColor = KeyboardTheme.hint
+        iconView.contentMode = .center
+        addSubview(mainLabel)
+        addSubview(hintLabel)
+        addSubview(iconView)
+
+        let textColor = spec.style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
+        mainLabel.textColor = textColor
+        iconView.tintColor = textColor
+        switch spec.action {
+        case .letter: mainLabel.font = .systemFont(ofSize: 20)
+        case .text: mainLabel.font = .systemFont(ofSize: spec.style == .fn ? 17 : 19)
+        default: mainLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        }
+        mainLabel.text = spec.label
+        setIcon(spec.icon)
+        updateBackground()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setIcon(_ newIcon: KeyIcon?) {
+        guard newIcon != icon || iconView.image == nil else { return }
+        icon = newIcon
+        iconView.image = newIcon.flatMap { KeyIcons.image($0, size: 24) }
+        iconView.isHidden = newIcon == nil
+    }
+
+    func setHint(_ text: String?) {
+        hintLabel.text = text
+        hintLabel.isHidden = text?.isEmpty ?? true
+        setNeedsLayout()
+    }
+
+    private func updateBackground() {
+        switch spec.style {
+        case .normal: backgroundColor = pressed ? KeyboardTheme.keyHighlight : KeyboardTheme.keyBack
+        case .fn: backgroundColor = pressed ? KeyboardTheme.fnHighlight : KeyboardTheme.fnBack
+        case .accent: backgroundColor = pressed ? KeyboardTheme.accentHighlight : KeyboardTheme.accentBack
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: KeyboardTheme.keyCornerRadius).cgPath
+        iconView.frame = bounds
+        if hintLabel.isHidden {
+            mainLabel.frame = bounds.insetBy(dx: 2, dy: 0)
+        } else {
+            hintLabel.frame = CGRect(x: 0, y: 2, width: bounds.width, height: 11)
+            mainLabel.frame = CGRect(x: 2, y: 8, width: bounds.width - 4, height: bounds.height - 9)
+        }
+    }
 }
 
-// C6: 微信输入法风格 26 键 / 数字 / 符号 / 表情 / 剪贴板 / 展开候选面板（与安卓一炁主题保持一致）。
-final class KeyboardView: UIView {
-    var onLetter: ((String) -> Void)?
-    var onDirectText: ((String) -> Void)?
-    var onBackspace: (() -> Void)?
-    var onSpace: (() -> Void)?
-    var onReturn: (() -> Void)?
-    var onToggleLang: (() -> Void)?
-    var onNextKeyboard: (() -> Void)?
-    var onSelectCandidate: ((Int) -> Void)?
-    var onRefreshClipboard: (() -> Void)?
+// C6: 一页按键网格，按 mobile-keyboard.json 的百分比宽度逐行排布；行间空隙与按键间隙也归属最近按键，方便盲打。
+final class KeyGridView: UIView {
+    private(set) var cellRows: [[KeyCell]] = []
+    private var rows: [[RowItem]] = []
+    private var rowFrames: [CGRect] = []
 
-    private let content = UIView()
-    private var page: KeyboardPage = .qwerty
-    private var shifted = false
-    private var asciiMode = false
-    private var returnLabel = "换行"
-    private var showGlobe = false
-    private var candidates: [QiCandidate] = []
-    private var latestClip: String?
-    private var hasFullAccess = true
-    private var repeatTimer: Timer?
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
+    var cells: [KeyCell] { cellRows.flatMap { $0 } }
 
-    private static let row1: [(String, String)] = [
-        ("q", "1"), ("w", "2"), ("e", "3"), ("r", "4"), ("t", "5"),
-        ("y", "6"), ("u", "7"), ("i", "8"), ("o", "9"), ("p", "0"),
-    ]
-    private static let row2: [(String, String)] = [
-        ("a", "-"), ("s", "/"), ("d", ":"), ("f", ";"), ("g", "("),
-        ("h", ")"), ("j", "~"), ("k", "“"), ("l", "”"),
-    ]
-    private static let row3: [(String, String)] = [
-        ("z", "@"), ("x", "."), ("c", "#"), ("v", "、"), ("b", "?"),
-        ("n", "!"), ("m", "…"),
-    ]
-    private static let emojis: [String] = [
+    func setRows(_ newRows: [[RowItem]]) {
+        cells.forEach { $0.removeFromSuperview() }
+        rows = newRows
+        cellRows = newRows.map { row in
+            row.compactMap { item -> KeyCell? in
+                guard case .key(let spec) = item else { return nil }
+                let c = KeyCell(spec: spec)
+                addSubview(c)
+                return c
+            }
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let n = CGFloat(max(rows.count, 1))
+        let vGap = KeyboardTheme.verticalGap
+        let hGap = KeyboardTheme.horizontalGap
+        let rowH = (bounds.height - vGap * (n - 1)) / n
+        rowFrames = []
+        for (ri, row) in rows.enumerated() {
+            let y = CGFloat(ri) * (rowH + vGap)
+            rowFrames.append(CGRect(x: 0, y: y - vGap / 2, width: bounds.width, height: rowH + vGap))
+            var x: CGFloat = 0
+            var ci = 0
+            for item in row {
+                let w = bounds.width * item.width / 100
+                if case .key = item {
+                    cellRows[ri][ci].frame = CGRect(x: x + hGap / 2, y: y, width: w - hGap, height: rowH).integral
+                    ci += 1
+                }
+                x += w
+            }
+        }
+    }
+
+    func cell(at p: CGPoint) -> KeyCell? {
+        guard !rowFrames.isEmpty, bounds.insetBy(dx: -4, dy: -12).contains(p) else { return nil }
+        var ri = rowFrames.firstIndex { p.y < $0.maxY } ?? rowFrames.count - 1
+        ri = max(0, min(ri, cellRows.count - 1))
+        return cellRows[ri].min { abs($0.frame.midX - p.x) - $0.frame.width / 2 < abs($1.frame.midX - p.x) - $1.frame.width / 2 }
+    }
+}
+
+// C6: 表情面板：格子无底色，按屏宽等分列宽，点一下即上屏。
+final class EmojiPanel: UIScrollView {
+    var onPick: ((String) -> Void)?
+    private var labels: [UILabel] = []
+
+    static let emojis: [String] = [
         "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
         "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩",
         "😘", "😗", "😋", "😛", "😜", "🤪", "😝", "🤗",
@@ -54,554 +153,495 @@ final class KeyboardView: UIView {
         "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "✨",
         "🎉", "🔥", "💯", "✅", "❌", "⭐", "🌙", "☀️",
     ]
-    private static let cnSymbols: [[(String, String)]] = [
-        [("，", ","), ("。", "."), ("？", "?"), ("！", "!"), ("、", "、"),
-         ("：", ":"), ("；", ";"), ("“", "\""), ("”", "\""), ("…", "…")],
-        [("（", "("), ("）", ")"), ("《", "<"), ("》", ">"), ("【", "["),
-         ("】", "]"), ("「", "{"), ("」", "}"), ("～", "~"), ("·", "`")],
-        [("@", "@"), ("#", "#"), ("%", "%"), ("&", "&"), ("*", "*"),
-         ("-", "-"), ("+", "+"), ("=", "="), ("/", "/"), ("￥", "$")],
-    ]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = KeyboardTheme.background
-        content.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(content)
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            heightAnchor.constraint(equalToConstant: 228),
-        ])
-        rebuild()
+        showsVerticalScrollIndicator = false
+        KeyboardTheme.disableEdgeEffects(self)
+        for e in Self.emojis {
+            let l = UILabel()
+            l.text = e
+            l.font = .systemFont(ofSize: 27)
+            l.textAlignment = .center
+            addSubview(l)
+            labels.append(l)
+        }
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func setPage(_ p: KeyboardPage) {
-        page = p
-        rebuild()
+    private var columns: Int { max(7, Int(bounds.width / 46)) }
+    private let rowHeight: CGFloat = 44
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let cols = columns
+        let w = bounds.width / CGFloat(cols)
+        for (i, l) in labels.enumerated() {
+            l.frame = CGRect(x: CGFloat(i % cols) * w, y: CGFloat(i / cols) * rowHeight, width: w, height: rowHeight)
+        }
+        let rowsCount = (labels.count + cols - 1) / cols
+        contentSize = CGSize(width: bounds.width, height: CGFloat(rowsCount) * rowHeight)
     }
 
-    var currentPage: KeyboardPage { page }
+    @objc private func tap(_ gr: UITapGestureRecognizer) {
+        let p = gr.location(in: self)
+        let cols = columns
+        let idx = Int(p.y / rowHeight) * cols + Int(p.x / (bounds.width / CGFloat(cols)))
+        guard idx >= 0, idx < Self.emojis.count else { return }
+        onPick?(Self.emojis[idx])
+    }
+}
 
-    func configure(asciiMode: Bool, returnLabel: String, showGlobe: Bool,
+enum ShiftState { case off, once, locked }
+
+// C2, C3, C6: 微信输入法风格 26 键 / 数字符号 / 九宫格数字 / 全符号 / 表情 / 剪贴板 / 展开候选面板，
+// 布局与交互逐项对齐安卓基准（design/mobile-keyboard.json）。所有按键的触摸由本视图统一处理：
+// 点击、长按出副符号、退格连删、字母键与空格键左右滑动移光标、快速连打时前一键立即上屏。
+final class KeyboardView: UIView {
+    var onLetter: ((String) -> Void)?
+    var onDirectText: ((String) -> Void)?
+    var onBackspace: (() -> Void)?
+    var onSpace: (() -> Void)?
+    var onReturn: (() -> Void)?
+    var onToggleLang: (() -> Void)?
+    var onSelectCandidate: ((Int) -> Void)?
+    var onRefreshClipboard: (() -> Void)?
+    var onPasteClipboard: (() -> Void)?
+    var onMoveCursor: ((Int) -> Void)?
+    /// 地球键使用系统标准做法：透明按钮把所有触摸事件交给 handleInputModeList(from:with:)
+    var globeTarget: (target: AnyObject, action: Selector)? { didSet { installGlobeButton() } }
+    var onPageChange: ((KeyboardPage) -> Void)?
+    var canSlideCursor: () -> Bool = { true }
+
+    private(set) var currentPage: KeyboardPage = .qwerty
+    private var previousPage: KeyboardPage = .qwerty
+    private(set) var shiftState: ShiftState = .off
+    private var lastShiftTap: CFTimeInterval = 0
+
+    private var asciiMode = false
+    private var schemeTitle = "小鹤双拼"
+    private var returnLabel = "换行"
+    private var showGlobe = false
+    private var candidates: [QiCandidate] = []
+    private var latestClip: String?
+    private var hasFullAccess = true
+
+    private let content = UIView()
+    private var grids: [KeyboardPage: KeyGridView] = [:]
+    private let panelBody = UIView()
+    private let panelFooter = KeyGridView()
+    private let emojiPanel = EmojiPanel()
+    private let clipCard = UIView()
+    private let clipLabel = UILabel()
+    private let candScroll = UIScrollView()
+    private var candButtons: [UIButton] = []
+
+    private final class TouchState {
+        var cell: KeyCell?
+        let start: CGPoint
+        var lastSlideX: CGFloat
+        var sliding = false
+        var consumed = false
+        var longPressTimer: Timer?
+
+        init(cell: KeyCell?, start: CGPoint) {
+            self.cell = cell
+            self.start = start
+            lastSlideX = start.x
+        }
+    }
+
+    private var touchStates: [ObjectIdentifier: TouchState] = [:]
+    private var repeatTimer: Timer?
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
+    private let slideHaptic = UISelectionFeedbackGenerator()
+
+    static let contentInsets = UIEdgeInsets(top: 6, left: 2.5, bottom: 6, right: 2.5)
+    static var preferredHeight: CGFloat {
+        contentInsets.top + contentInsets.bottom + KeyboardTheme.keyHeight * 4 + KeyboardTheme.verticalGap * 3
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = KeyboardTheme.background
+        isMultipleTouchEnabled = true
+        content.isMultipleTouchEnabled = true
+        addSubview(content)
+
+        let h = heightAnchor.constraint(equalToConstant: Self.preferredHeight)
+        h.priority = .init(999)
+        h.isActive = true
+
+        for page in [KeyboardPage.qwerty, .digits, .number, .symbols] {
+            let g = KeyGridView()
+            g.isMultipleTouchEnabled = true
+            g.setRows(KeyboardLayout.rows(for: page, showGlobe: false))
+            g.isHidden = page != .qwerty
+            content.addSubview(g)
+            grids[page] = g
+        }
+
+        panelBody.isHidden = true
+        panelFooter.isHidden = true
+        content.addSubview(panelBody)
+        content.addSubview(panelFooter)
+
+        emojiPanel.onPick = { [weak self] e in
+            self?.haptic.impactOccurred()
+            self?.onDirectText?(e)
+        }
+        panelBody.addSubview(emojiPanel)
+
+        clipCard.backgroundColor = KeyboardTheme.pillBack
+        clipCard.layer.cornerRadius = 12
+        clipLabel.numberOfLines = 0
+        clipLabel.font = .systemFont(ofSize: 15)
+        clipLabel.lineBreakMode = .byTruncatingTail
+        clipCard.addSubview(clipLabel)
+        panelBody.addSubview(clipCard)
+
+        candScroll.showsVerticalScrollIndicator = false
+        KeyboardTheme.disableEdgeEffects(candScroll)
+        panelBody.addSubview(candScroll)
+
+        refreshDynamic()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - 状态
+
+    func setPage(_ p: KeyboardPage) {
+        guard p != currentPage else { return }
+        cancelAllTouches()
+        if currentPage.isKeyGrid { previousPage = currentPage }
+        currentPage = p
+        for (page, g) in grids { g.isHidden = page != p }
+        let isPanel = !p.isKeyGrid
+        panelBody.isHidden = !isPanel
+        panelFooter.isHidden = !isPanel
+        emojiPanel.isHidden = p != .emoji
+        clipCard.isHidden = p != .clipboard
+        candScroll.isHidden = p != .candidates
+        if isPanel {
+            panelFooter.setRows([p == .clipboard ? KeyboardLayout.clipboardFooter : KeyboardLayout.panelFooter])
+            if p == .clipboard { refreshClipboardPanel() }
+            if p == .candidates { rebuildCandidates() }
+            if p == .emoji { emojiPanel.setContentOffset(.zero, animated: false) }
+        }
+        refreshDynamic()
+        setNeedsLayout()
+        onPageChange?(p)
+    }
+
+    /// 回到进入面板前的按键页（表情 / 剪贴板 / 候选面板的「←」）。
+    func closePanel() { setPage(previousPage) }
+
+    func configure(asciiMode: Bool, schemeTitle: String, returnLabel: String, showGlobe: Bool,
                    candidates: [QiCandidate], latestClip: String?, hasFullAccess: Bool) {
-        let needRebuild = self.asciiMode != asciiMode || self.returnLabel != returnLabel ||
-            self.showGlobe != showGlobe || (page == .candidates && self.candidates != candidates) ||
-            (page == .clipboard && (self.latestClip != latestClip || self.hasFullAccess != hasFullAccess))
+        if self.showGlobe != showGlobe {
+            self.showGlobe = showGlobe
+            grids[.qwerty]?.setRows(KeyboardLayout.qwerty(showGlobe: showGlobe))
+            installGlobeButton()
+        }
+        let candChanged = self.candidates != candidates
+        let clipChanged = self.latestClip != latestClip || self.hasFullAccess != hasFullAccess
         self.asciiMode = asciiMode
+        self.schemeTitle = schemeTitle
         self.returnLabel = returnLabel
-        self.showGlobe = showGlobe
         self.candidates = candidates
         self.latestClip = latestClip
         self.hasFullAccess = hasFullAccess
-        if needRebuild { rebuild() }
+        if currentPage == .candidates && candChanged { rebuildCandidates() }
+        if currentPage == .clipboard && clipChanged { refreshClipboardPanel() }
+        refreshDynamic()
     }
 
-    private func rebuild() {
-        content.subviews.forEach { $0.removeFromSuperview() }
-        switch page {
-        case .qwerty: buildQwerty()
-        case .numbers: buildNumbers()
-        case .symbols: buildSymbols()
-        case .emoji: buildEmoji()
-        case .clipboard: buildClipboard()
-        case .candidates: buildCandidateGrid()
+    /// 只原地改标签 / 图标，避免 Shift、中英、方案切换时整页重建造成闪烁。
+    private func refreshDynamic() {
+        let visible = (grids[currentPage].map { [$0] } ?? []) + (currentPage.isKeyGrid ? [] : [panelFooter])
+        for g in visible {
+            for c in g.cells { refresh(c) }
         }
     }
 
-    private func buildQwerty() {
-        let rows = vStack(spacing: 10)
-        // Row 1
-        let r1 = hStack(spacing: 6)
-        for (ch, hint) in Self.row1 { r1.addArrangedSubview(letterKey(ch, hint: hint)) }
-        rows.addArrangedSubview(r1)
-
-        // Row 2 (inset 5% each side)
-        let r2Wrap = UIView()
-        let r2 = hStack(spacing: 6)
-        for (ch, hint) in Self.row2 { r2.addArrangedSubview(letterKey(ch, hint: hint)) }
-        r2Wrap.addSubview(r2)
-        NSLayoutConstraint.activate([
-            r2.topAnchor.constraint(equalTo: r2Wrap.topAnchor),
-            r2.bottomAnchor.constraint(equalTo: r2Wrap.bottomAnchor),
-            r2.leadingAnchor.constraint(equalTo: r2Wrap.leadingAnchor, constant: 16),
-            r2.trailingAnchor.constraint(equalTo: r2Wrap.trailingAnchor, constant: -16),
-        ])
-        rows.addArrangedSubview(r2Wrap)
-
-        // Row 3: Shift + Z..M + Backspace
-        let r3 = hStack(spacing: 6)
-        let shiftBtn = iconFnKey(shifted ? "shift.fill" : "shift") { [weak self] in
-            self?.shifted.toggle()
-            self?.rebuild()
-        }
-        r3.addArrangedSubview(shiftBtn)
-        let mid3 = hStack(spacing: 6)
-        for (ch, hint) in Self.row3 { mid3.addArrangedSubview(letterKey(ch, hint: hint)) }
-        r3.addArrangedSubview(mid3)
-        let delBtn = backspaceKey()
-        r3.addArrangedSubview(delBtn)
-        NSLayoutConstraint.activate([
-            shiftBtn.widthAnchor.constraint(equalTo: r3.widthAnchor, multiplier: 0.135),
-            delBtn.widthAnchor.constraint(equalTo: r3.widthAnchor, multiplier: 0.135),
-        ])
-        rows.addArrangedSubview(r3)
-
-        // Row 4: 符, 123, (globe), ，, 空格, 。, 中/英, 发送/换行
-        let r4 = hStack(spacing: 6)
-        let symBtn = textFnKey("符") { [weak self] in self?.setPage(.symbols) }
-        let numBtn = textFnKey("123") { [weak self] in self?.setPage(.numbers) }
-        let commaBtn = simpleKey(asciiMode ? "," : "，") { [weak self] in
-            guard let self else { return }
-            self.onDirectText?(self.asciiMode ? "," : "，")
-        }
-        let spaceBtn = simpleKey("空格") { [weak self] in self?.onSpace?() }
-        let periodBtn = simpleKey(asciiMode ? "." : "。") { [weak self] in
-            guard let self else { return }
-            self.onDirectText?(self.asciiMode ? "." : "。")
-        }
-        let langBtn = textFnKey(asciiMode ? "英" : "中") { [weak self] in self?.onToggleLang?() }
-        let retBtn = accentKey(returnLabel) { [weak self] in self?.onReturn?() }
-
-        r4.addArrangedSubview(symBtn)
-        r4.addArrangedSubview(numBtn)
-        var globeBtn: UIButton?
-        if showGlobe {
-            let g = iconFnKey("globe") { [weak self] in self?.onNextKeyboard?() }
-            r4.addArrangedSubview(g)
-            globeBtn = g
-        }
-        r4.addArrangedSubview(commaBtn)
-        r4.addArrangedSubview(spaceBtn)
-        r4.addArrangedSubview(periodBtn)
-        r4.addArrangedSubview(langBtn)
-        r4.addArrangedSubview(retBtn)
-
-        NSLayoutConstraint.activate([
-            symBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.11),
-            numBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.115),
-            commaBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.085),
-            periodBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.085),
-            langBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.09),
-            retBtn.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.15),
-        ])
-        if let g = globeBtn {
-            g.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.095).isActive = true
-        }
-        rows.addArrangedSubview(r4)
-
-        pin(rows, to: content)
-    }
-
-    private func buildNumbers() {
-        let rows = vStack(spacing: 8)
-        let layout: [[(String, Bool)]] = [
-            [("+", true), ("1", false), ("2", false), ("3", false), ("⌫", true)],
-            [("-", true), ("4", false), ("5", false), ("6", false), (".", true)],
-            [("*", true), ("7", false), ("8", false), ("9", false), ("@", true)],
-            [("返回", true), (",", false), ("0", false), ("空格", false), (returnLabel, true)],
-        ]
-        for (ri, row) in layout.enumerated() {
-            let h = hStack(spacing: 5)
-            for (ci, item) in row.enumerated() {
-                let btn: UIButton
-                if item.0 == "⌫" {
-                    btn = backspaceKey()
-                } else if ri == 3 && ci == 4 {
-                    btn = accentKey(item.0) { [weak self] in self?.onReturn?() }
-                } else if item.0 == "返回" {
-                    btn = textFnKey("返回") { [weak self] in self?.setPage(.qwerty) }
-                } else if item.0 == "空格" {
-                    btn = simpleKey("空格") { [weak self] in self?.onDirectText?(" ") }
-                } else if item.1 {
-                    btn = textFnKey(item.0) { [weak self] in self?.onDirectText?(item.0) }
-                } else {
-                    btn = simpleKey(item.0) { [weak self] in self?.onDirectText?(item.0) }
-                }
-                h.addArrangedSubview(btn)
-                let mult: CGFloat = (ci == 0 || ci == 4) ? 0.16 : 0.22
-                btn.widthAnchor.constraint(equalTo: h.widthAnchor, multiplier: mult).isActive = true
+    private func refresh(_ c: KeyCell) {
+        let s = c.spec
+        switch s.action {
+        case .letter:
+            c.setHint(s.hint)
+        case .text:
+            c.mainLabel.text = asciiMode ? (s.asciiLabel ?? s.label) : s.label
+            c.setHint(asciiMode ? (s.asciiHint ?? s.hint) : s.hint)
+        case .shift:
+            c.setIcon(shiftState == .off ? .shift : (shiftState == .once ? .shiftOnce : .shiftLock))
+        case .space:
+            if s.label.isEmpty {
+                // C2: 空格键中间以浅色小字显示当前输入方案
+                c.mainLabel.text = asciiMode ? "英文" : schemeTitle
+                c.mainLabel.font = .systemFont(ofSize: 13)
+                c.mainLabel.textColor = KeyboardTheme.hint
             }
-            rows.addArrangedSubview(h)
+        case .toggleAscii:
+            c.mainLabel.text = asciiMode ? "英" : "中"
+        case .returnKey:
+            c.mainLabel.text = returnLabel
+        case .command("paste"):
+            c.enabled = hasFullAccess && !(latestClip?.isEmpty ?? true)
+        default:
+            break
         }
-        pin(rows, to: content)
     }
 
-    private func buildSymbols() {
-        let rows = vStack(spacing: 8)
-        for line in Self.cnSymbols {
-            let h = hStack(spacing: 5)
-            for (cn, en) in line {
-                let s = asciiMode ? en : cn
-                h.addArrangedSubview(simpleKey(s) { [weak self] in self?.onDirectText?(s) })
-            }
-            rows.addArrangedSubview(h)
-        }
-        let r4 = hStack(spacing: 5)
-        let back = textFnKey("返回") { [weak self] in self?.setPage(.qwerty) }
-        let num = textFnKey("123") { [weak self] in self?.setPage(.numbers) }
-        let sp = simpleKey("空格") { [weak self] in self?.onDirectText?(" ") }
-        let del = backspaceKey()
-        let ret = accentKey(returnLabel) { [weak self] in self?.onReturn?() }
-        r4.addArrangedSubview(back)
-        r4.addArrangedSubview(num)
-        r4.addArrangedSubview(sp)
-        r4.addArrangedSubview(del)
-        r4.addArrangedSubview(ret)
-        NSLayoutConstraint.activate([
-            back.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.15),
-            num.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.15),
-            del.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.15),
-            ret.widthAnchor.constraint(equalTo: r4.widthAnchor, multiplier: 0.15),
-        ])
-        rows.addArrangedSubview(r4)
-        pin(rows, to: content)
+    private func installGlobeButton() {
+        guard let cell = grids[.qwerty]?.cells.first(where: { $0.spec.action == .globe }),
+              let globeTarget, cell.subviews.allSatisfy({ !($0 is UIButton) }) else { return }
+        let b = UIButton(type: .custom)
+        b.frame = cell.bounds
+        b.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        b.accessibilityLabel = "切换输入法"
+        b.addTarget(globeTarget.target, action: globeTarget.action, for: .allTouchEvents)
+        b.addAction(UIAction { [weak cell] _ in cell?.pressed = true }, for: .touchDown)
+        b.addAction(UIAction { [weak cell] _ in cell?.pressed = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        cell.isUserInteractionEnabled = true
+        cell.addSubview(b)
     }
 
-    private func buildEmoji() {
-        let root = UIStackView()
-        root.axis = .vertical
-        root.spacing = 6
-        root.translatesAutoresizingMaskIntoConstraints = false
+    // MARK: - 布局
 
-        let scroll = UIScrollView()
-        let grid = UIStackView()
-        grid.axis = .vertical
-        grid.spacing = 4
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        let cols = 8
-        for i in stride(from: 0, to: Self.emojis.count, by: cols) {
-            let r = hStack(spacing: 2)
-            for j in 0..<cols {
-                let idx = i + j
-                if idx < Self.emojis.count {
-                    let em = Self.emojis[idx]
-                    let b = UIButton(type: .system)
-                    b.setTitle(em, for: .normal)
-                    b.titleLabel?.font = .systemFont(ofSize: 24)
-                    b.backgroundColor = .clear
-                    b.addAction(UIAction { [weak self] _ in
-                        self?.haptic.impactOccurred()
-                        self?.onDirectText?(em)
-                    }, for: .touchUpInside)
-                    r.addArrangedSubview(b)
-                } else {
-                    r.addArrangedSubview(UIView())
-                }
-            }
-            r.heightAnchor.constraint(equalToConstant: 38).isActive = true
-            grid.addArrangedSubview(r)
-        }
-        scroll.addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            grid.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            grid.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            grid.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            grid.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-        ])
-
-        let foot = hStack(spacing: 8)
-        foot.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        let back = textFnKey("← 返回") { [weak self] in self?.setPage(.qwerty) }
-        let spacer = UIView()
-        let del = backspaceKey()
-        foot.addArrangedSubview(back)
-        foot.addArrangedSubview(spacer)
-        foot.addArrangedSubview(del)
-        NSLayoutConstraint.activate([
-            back.widthAnchor.constraint(equalToConstant: 78),
-            del.widthAnchor.constraint(equalToConstant: 64),
-        ])
-
-        root.addArrangedSubview(scroll)
-        root.addArrangedSubview(foot)
-        pin(root, to: content)
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        content.frame = bounds.inset(by: Self.contentInsets)
+        let b = content.bounds
+        for g in grids.values { g.frame = b }
+        let rowH = KeyboardTheme.keyHeight
+        let footerH = min(rowH, (b.height - KeyboardTheme.verticalGap * 3) / 4)
+        panelFooter.frame = CGRect(x: 0, y: b.height - footerH, width: b.width, height: footerH)
+        panelBody.frame = CGRect(x: 0, y: 0, width: b.width, height: b.height - footerH - KeyboardTheme.verticalGap)
+        let pb = panelBody.bounds
+        emojiPanel.frame = pb
+        candScroll.frame = pb
+        clipCard.frame = pb.insetBy(dx: KeyboardTheme.horizontalGap / 2, dy: 0)
+        let textArea = clipCard.bounds.insetBy(dx: 14, dy: 12)
+        let fit = clipLabel.sizeThatFits(CGSize(width: textArea.width, height: .greatestFiniteMagnitude))
+        clipLabel.frame = CGRect(x: textArea.minX, y: textArea.minY, width: textArea.width, height: min(fit.height, textArea.height))
+        layoutCandidates()
     }
 
-    private func buildClipboard() {
-        let root = UIStackView()
-        root.axis = .vertical
-        root.spacing = 8
-        root.translatesAutoresizingMaskIntoConstraints = false
+    // MARK: - 面板内容
 
-        let card = UIView()
-        card.backgroundColor = KeyboardTheme.pillBack
-        card.layer.cornerRadius = 10
-        let lbl = UILabel()
-        lbl.numberOfLines = 5
-        lbl.font = .systemFont(ofSize: 14)
-        lbl.textColor = KeyboardTheme.text
-        lbl.translatesAutoresizingMaskIntoConstraints = false
+    private func refreshClipboardPanel() {
         if !hasFullAccess {
-            lbl.text = "请在系统设置 → 键盘 → 一炁输入法中开启「允许完全访问」，即可同步其他设备复制的文字。"
-            lbl.textColor = KeyboardTheme.hint
+            clipLabel.text = "请在系统设置 → 键盘 → 一炁输入法中开启「允许完全访问」，即可同步其他设备复制的文字。"
+            clipLabel.textColor = KeyboardTheme.hint
         } else if let text = latestClip, !text.isEmpty {
-            lbl.text = text
+            clipLabel.text = text
+            clipLabel.textColor = KeyboardTheme.text
         } else {
-            lbl.text = "暂无同步剪贴板内容。在其他设备复制文字后，这里会立即显示。"
-            lbl.textColor = KeyboardTheme.hint
+            clipLabel.text = "暂无同步剪贴板内容。在其他设备复制文字后，这里会立即显示。"
+            clipLabel.textColor = KeyboardTheme.hint
         }
-        card.addSubview(lbl)
-        NSLayoutConstraint.activate([
-            lbl.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            lbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            lbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            lbl.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -12),
-        ])
-
-        let actions = hStack(spacing: 8)
-        actions.heightAnchor.constraint(equalToConstant: 38).isActive = true
-        let back = textFnKey("← 返回") { [weak self] in self?.setPage(.qwerty) }
-        let refresh = textFnKey("同步") { [weak self] in self?.onRefreshClipboard?() }
-        let paste = accentKey("粘贴全文") { [weak self] in
-            guard let self, let t = self.latestClip, !t.isEmpty else { return }
-            self.onDirectText?(t)
-            self.setPage(.qwerty)
-        }
-        paste.isEnabled = latestClip?.isEmpty == false
-        paste.alpha = paste.isEnabled ? 1.0 : 0.45
-        actions.addArrangedSubview(back)
-        actions.addArrangedSubview(refresh)
-        actions.addArrangedSubview(paste)
-        NSLayoutConstraint.activate([
-            back.widthAnchor.constraint(equalToConstant: 78),
-            refresh.widthAnchor.constraint(equalToConstant: 72),
-        ])
-
-        root.addArrangedSubview(card)
-        root.addArrangedSubview(actions)
-        pin(root, to: content)
+        setNeedsLayout()
+        refreshDynamic()
     }
 
-    private func buildCandidateGrid() {
-        let root = UIStackView()
-        root.axis = .vertical
-        root.spacing = 6
-        root.translatesAutoresizingMaskIntoConstraints = false
+    private func rebuildCandidates() {
+        candButtons.forEach { $0.removeFromSuperview() }
+        candButtons = candidates.enumerated().map { idx, c in
+            let b = UIButton(type: .custom)
+            b.setTitle(c.text, for: .normal)
+            b.setTitleColor(idx == 0 ? KeyboardTheme.candidateHighlight : KeyboardTheme.text, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 18, weight: idx == 0 ? .medium : .regular)
+            b.titleLabel?.adjustsFontSizeToFitWidth = true
+            b.titleLabel?.minimumScaleFactor = 0.6
+            b.backgroundColor = KeyboardTheme.keyBack
+            b.layer.cornerRadius = KeyboardTheme.keyCornerRadius
+            b.addAction(UIAction { [weak self] _ in
+                self?.haptic.impactOccurred()
+                self?.onSelectCandidate?(idx)
+            }, for: .touchUpInside)
+            candScroll.addSubview(b)
+            return b
+        }
+        candScroll.setContentOffset(.zero, animated: false)
+        layoutCandidates()
+    }
 
-        let scroll = UIScrollView()
-        let grid = UIStackView()
-        grid.axis = .vertical
-        grid.spacing = 6
-        grid.translatesAutoresizingMaskIntoConstraints = false
+    private func layoutCandidates() {
         let cols = 4
-        for i in stride(from: 0, to: candidates.count, by: cols) {
-            let r = hStack(spacing: 6)
-            for j in 0..<cols {
-                let idx = i + j
-                if idx < candidates.count {
-                    let c = candidates[idx]
-                    let b = simpleKey(c.text) { [weak self] in
-                        self?.onSelectCandidate?(idx)
-                        self?.setPage(.qwerty)
-                    }
-                    b.titleLabel?.font = .systemFont(ofSize: 17)
-                    r.addArrangedSubview(b)
-                } else {
-                    r.addArrangedSubview(UIView())
-                }
-            }
-            r.heightAnchor.constraint(equalToConstant: 38).isActive = true
-            grid.addArrangedSubview(r)
+        let gap = KeyboardTheme.horizontalGap
+        let w = candScroll.bounds.width / CGFloat(cols)
+        let h: CGFloat = 40
+        for (i, b) in candButtons.enumerated() {
+            b.frame = CGRect(x: CGFloat(i % cols) * w + gap / 2, y: CGFloat(i / cols) * (h + gap), width: w - gap, height: h)
         }
-        scroll.addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            grid.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            grid.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            grid.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            grid.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-        ])
-
-        let back = textFnKey("← 返回键盘") { [weak self] in self?.setPage(.qwerty) }
-        back.heightAnchor.constraint(equalToConstant: 36).isActive = true
-
-        root.addArrangedSubview(scroll)
-        root.addArrangedSubview(back)
-        pin(root, to: content)
+        let rowsCount = (candButtons.count + cols - 1) / cols
+        candScroll.contentSize = CGSize(width: candScroll.bounds.width, height: CGFloat(rowsCount) * (h + gap))
     }
 
-    // MARK: - Key Builders
+    // MARK: - 触摸
 
-    private func letterKey(_ ch: String, hint: String) -> UIButton {
-        let b = UIButton(type: .custom)
-        b.backgroundColor = KeyboardTheme.keyBack
-        b.layer.cornerRadius = 6
+    private var activeGrid: KeyGridView? {
+        currentPage.isKeyGrid ? grids[currentPage] : panelFooter
+    }
 
-        let hintLbl = UILabel()
-        hintLbl.text = hint
-        hintLbl.font = .systemFont(ofSize: 9)
-        hintLbl.textColor = KeyboardTheme.hint
-        hintLbl.textAlignment = .center
-        hintLbl.isUserInteractionEnabled = false
-        hintLbl.translatesAutoresizingMaskIntoConstraints = false
+    private func cell(at p: CGPoint) -> KeyCell? {
+        guard let g = activeGrid else { return nil }
+        if !currentPage.isKeyGrid && panelBody.frame.contains(content.convert(p, from: self)) { return nil }
+        return g.cell(at: g.convert(p, from: self))
+    }
 
-        let mainLbl = UILabel()
-        mainLbl.text = ch.uppercased()
-        mainLbl.font = .systemFont(ofSize: 19, weight: .regular)
-        mainLbl.textColor = KeyboardTheme.text
-        mainLbl.textAlignment = .center
-        mainLbl.isUserInteractionEnabled = false
-        mainLbl.translatesAutoresizingMaskIntoConstraints = false
-
-        b.addSubview(hintLbl)
-        b.addSubview(mainLbl)
-        NSLayoutConstraint.activate([
-            hintLbl.topAnchor.constraint(equalTo: b.topAnchor, constant: 2),
-            hintLbl.centerXAnchor.constraint(equalTo: b.centerXAnchor),
-            mainLbl.centerXAnchor.constraint(equalTo: b.centerXAnchor),
-            mainLbl.bottomAnchor.constraint(equalTo: b.bottomAnchor, constant: -5),
-        ])
-
-        attachHighlight(b, normal: KeyboardTheme.keyBack, pressed: KeyboardTheme.keyHighlight)
-        b.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.haptic.impactOccurred()
-            let out = self.shifted ? ch.uppercased() : ch
-            self.onLetter?(out)
-            if self.shifted {
-                self.shifted = false
-                self.rebuild()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            // 快速连打：新手指落下时，上一根还没抬起的手指对应的按键立即生效
+            for st in touchStates.values where !st.consumed && !st.sliding {
+                st.longPressTimer?.invalidate()
+                st.consumed = true
+                st.cell?.pressed = false
+                if let c = st.cell { fire(c) }
             }
-        }, for: .touchUpInside)
-
-        let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        lp.minimumPressDuration = 0.42
-        b.accessibilityHint = hint
-        b.addGestureRecognizer(lp)
-        applyKeyShadow(b)
-        return b
-    }
-
-    private func applyKeyShadow(_ b: UIButton) {
-        b.layer.shadowColor = UIColor.black.cgColor
-        b.layer.shadowOffset = CGSize(width: 0, height: 1)
-        b.layer.shadowOpacity = 0.14
-        b.layer.shadowRadius = 0.5
-        b.layer.masksToBounds = false
-    }
-
-    @objc private func handleLongPress(_ gr: UILongPressGestureRecognizer) {
-        guard gr.state == .began, let hint = gr.view?.accessibilityHint else { return }
-        haptic.impactOccurred()
-        onDirectText?(hint)
-    }
-
-    private func simpleKey(_ title: String, action: @escaping () -> Void) -> UIButton {
-        let b = UIButton(type: .custom)
-        b.setTitle(title, for: .normal)
-        b.setTitleColor(KeyboardTheme.text, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 17)
-        b.backgroundColor = KeyboardTheme.keyBack
-        b.layer.cornerRadius = 6
-        attachHighlight(b, normal: KeyboardTheme.keyBack, pressed: KeyboardTheme.keyHighlight)
-        b.addAction(UIAction { [weak self] _ in self?.haptic.impactOccurred(); action() }, for: .touchUpInside)
-        applyKeyShadow(b)
-        return b
-    }
-
-    private func textFnKey(_ title: String, action: @escaping () -> Void) -> UIButton {
-        let b = UIButton(type: .custom)
-        b.setTitle(title, for: .normal)
-        b.setTitleColor(KeyboardTheme.text, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        b.backgroundColor = KeyboardTheme.fnBack
-        b.layer.cornerRadius = 6
-        attachHighlight(b, normal: KeyboardTheme.fnBack, pressed: KeyboardTheme.fnHighlight)
-        b.addAction(UIAction { [weak self] _ in self?.haptic.impactOccurred(); action() }, for: .touchUpInside)
-        applyKeyShadow(b)
-        return b
-    }
-
-    private func iconFnKey(_ sfName: String, action: @escaping () -> Void) -> UIButton {
-        let b = UIButton(type: .custom)
-        b.setImage(UIImage(systemName: sfName)?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
-        b.tintColor = KeyboardTheme.text
-        b.backgroundColor = KeyboardTheme.fnBack
-        b.layer.cornerRadius = 6
-        attachHighlight(b, normal: KeyboardTheme.fnBack, pressed: KeyboardTheme.fnHighlight)
-        b.addAction(UIAction { [weak self] _ in self?.haptic.impactOccurred(); action() }, for: .touchUpInside)
-        applyKeyShadow(b)
-        return b
-    }
-
-    private func accentKey(_ title: String, action: @escaping () -> Void) -> UIButton {
-        let b = UIButton(type: .custom)
-        b.setTitle(title, for: .normal)
-        b.setTitleColor(KeyboardTheme.accentText, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        b.backgroundColor = KeyboardTheme.accentBack
-        b.layer.cornerRadius = 6
-        b.addAction(UIAction { [weak self] _ in self?.haptic.impactOccurred(); action() }, for: .touchUpInside)
-        applyKeyShadow(b)
-        return b
-    }
-
-    private func backspaceKey() -> UIButton {
-        let b = UIButton(type: .custom)
-        b.setImage(UIImage(systemName: "delete.left")?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
-        b.tintColor = KeyboardTheme.text
-        b.backgroundColor = KeyboardTheme.fnBack
-        b.layer.cornerRadius = 6
-        b.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            b.backgroundColor = KeyboardTheme.fnHighlight
-            self.haptic.impactOccurred()
-            self.onBackspace?()
-            self.repeatTimer?.invalidate()
-            self.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-                self?.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                    self?.onBackspace?()
-                }
+            let loc = t.location(in: self)
+            let c = cell(at: loc)
+            let st = TouchState(cell: c, start: loc)
+            touchStates[ObjectIdentifier(t)] = st
+            guard let c else { continue }
+            c.pressed = true
+            haptic.impactOccurred()
+            switch c.spec.action {
+            case .backspace:
+                st.consumed = true
+                startBackspaceRepeat()
+            case .globe:
+                st.consumed = true
+            default:
+                scheduleLongPress(st)
             }
-        }, for: .touchDown)
-        let stop = UIAction { [weak self] _ in
-            b.backgroundColor = KeyboardTheme.fnBack
-            self?.repeatTimer?.invalidate()
-            self?.repeatTimer = nil
         }
-        b.addAction(stop, for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        applyKeyShadow(b)
-        return b
     }
 
-    private func attachHighlight(_ b: UIButton, normal: UIColor, pressed: UIColor) {
-        b.addAction(UIAction { _ in b.backgroundColor = pressed }, for: .touchDown)
-        b.addAction(UIAction { _ in b.backgroundColor = normal }, for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            guard let st = touchStates[ObjectIdentifier(t)] else { continue }
+            let loc = t.location(in: self)
+            if st.consumed && !st.sliding { continue }
+            if !st.sliding, let c = st.cell, c.spec.slidesCursor, abs(loc.x - st.start.x) > 16, canSlideCursor() {
+                // C3 体验：字母键 / 空格键左右滑动平滑移动光标
+                st.sliding = true
+                st.longPressTimer?.invalidate()
+                st.lastSlideX = loc.x
+                c.pressed = false
+            }
+            if st.sliding {
+                let step: CGFloat = 9
+                let delta = Int((loc.x - st.lastSlideX) / step)
+                if delta != 0 {
+                    onMoveCursor?(delta)
+                    st.lastSlideX += CGFloat(delta) * step
+                    slideHaptic.selectionChanged()
+                }
+                continue
+            }
+            let c = cell(at: loc)
+            if c !== st.cell {
+                st.cell?.pressed = false
+                st.longPressTimer?.invalidate()
+                st.cell = c
+                c?.pressed = true
+                if c != nil { scheduleLongPress(st) }
+            }
+        }
     }
 
-    private func vStack(spacing: CGFloat) -> UIStackView {
-        let s = UIStackView()
-        s.axis = .vertical
-        s.distribution = .fillEqually
-        s.spacing = spacing
-        s.translatesAutoresizingMaskIntoConstraints = false
-        return s
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        finish(touches, event: event, fireKeys: true)
     }
 
-    private func hStack(spacing: CGFloat) -> UIStackView {
-        let s = UIStackView()
-        s.axis = .horizontal
-        s.distribution = .fillProportionally
-        s.spacing = spacing
-        s.translatesAutoresizingMaskIntoConstraints = false
-        return s
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        finish(touches, event: event, fireKeys: false)
     }
 
-    private func pin(_ child: UIView, to parent: UIView) {
-        parent.addSubview(child)
-        NSLayoutConstraint.activate([
-            child.topAnchor.constraint(equalTo: parent.topAnchor),
-            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
-            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
-        ])
+    private func finish(_ touches: Set<UITouch>, event: UIEvent?, fireKeys: Bool) {
+        for t in touches {
+            guard let st = touchStates.removeValue(forKey: ObjectIdentifier(t)) else { continue }
+            st.longPressTimer?.invalidate()
+            st.cell?.pressed = false
+            switch st.cell?.spec.action {
+            case .backspace?:
+                if !touchStates.values.contains(where: { $0.cell?.spec.action == .backspace }) { stopBackspaceRepeat() }
+            default:
+                if fireKeys && !st.consumed && !st.sliding, let c = st.cell { fire(c) }
+            }
+        }
+    }
+
+    private func cancelAllTouches() {
+        for st in touchStates.values {
+            st.longPressTimer?.invalidate()
+            st.cell?.pressed = false
+            st.consumed = true
+        }
+        stopBackspaceRepeat()
+    }
+
+    private func longPressText(_ c: KeyCell) -> String? {
+        asciiMode ? (c.spec.asciiHint ?? c.spec.hint) : c.spec.hint
+    }
+
+    private func scheduleLongPress(_ st: TouchState) {
+        guard let c = st.cell, let text = longPressText(c), !text.isEmpty else { return }
+        st.longPressTimer = Timer.scheduledTimer(withTimeInterval: KeyboardTheme.longPress, repeats: false) { [weak self, weak st] _ in
+            guard let self, let st, !st.consumed, !st.sliding else { return }
+            st.consumed = true
+            self.haptic.impactOccurred()
+            self.onDirectText?(text)
+        }
+    }
+
+    private func startBackspaceRepeat() {
+        onBackspace?()
+        repeatTimer?.invalidate()
+        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            self?.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+                self?.onBackspace?()
+            }
+        }
+    }
+
+    private func stopBackspaceRepeat() {
+        repeatTimer?.invalidate()
+        repeatTimer = nil
+    }
+
+    private func fire(_ c: KeyCell) {
+        switch c.spec.action {
+        case .letter(let ch):
+            onLetter?(shiftState == .off ? ch : ch.uppercased())
+            if shiftState == .once {
+                shiftState = .off
+                refreshDynamic()
+            }
+        case .text(let t):
+            onDirectText?(asciiMode ? (c.spec.asciiText ?? t) : t)
+        case .shift:
+            // 三态 Shift：单击单次大写，400ms 内双击锁定大写，再点取消；不改变按键底色
+            let now = CACurrentMediaTime()
+            switch shiftState {
+            case .off: shiftState = .once
+            case .once: shiftState = now - lastShiftTap < 0.4 ? .locked : .off
+            case .locked: shiftState = .off
+            }
+            lastShiftTap = now
+            refreshDynamic()
+        case .space: onSpace?()
+        case .returnKey: onReturn?()
+        case .toggleAscii: onToggleLang?()
+        case .page(let p): setPage(p)
+        case .previousPage: closePanel()
+        case .command("sync"): onRefreshClipboard?()
+        case .command("paste"): if c.enabled { onPasteClipboard?() }
+        case .backspace, .globe, .command: break
+        }
     }
 }

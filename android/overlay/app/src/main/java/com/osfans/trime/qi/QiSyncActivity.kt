@@ -54,7 +54,10 @@ class QiSyncActivity : AppCompatActivity() {
     private val cBorder get() = if (isDark) 0xFF3A3A3F.toInt() else 0xFFE2E4EA.toInt()
     private val cText get() = if (isDark) 0xFFF2F2F5.toInt() else 0xFF1F1F1F.toInt()
     private val cSub get() = if (isDark) 0xFF9A9AA0.toInt() else 0xFF7A7D85.toInt()
-    private val cAccent get() = if (isDark) 0xFF4AA374.toInt() else 0xFF52B17F.toInt()
+    // C6: 品牌色与状态圆点取自 design/tokens.json，与 iOS / 桌面端一致
+    private val cAccent get() = if (isDark) 0xFF2BAA66.toInt() else 0xFF2FB36D.toInt()
+    private val cConnected get() = if (isDark) 0xFF3CC87D.toInt() else 0xFF2FB36D.toInt()
+    private val cInactive get() = 0xFF8E8E93.toInt()
     private val cWarn get() = 0xFFE68A00.toInt()
     private val cDanger get() = 0xFFE05252.toInt()
 
@@ -193,7 +196,7 @@ class QiSyncActivity : AppCompatActivity() {
 
         // C3, C5, C7: 剪贴板同步卡片
         val syncCard = card()
-        syncCard.addView(label("剪贴板同步", 16f, cText, true))
+        syncCard.addView(label("剪贴板与词库同步", 16f, cText, true))
 
         val statusRow = horizontal().apply {
             setPadding(0, dp(10), 0, dp(4))
@@ -241,7 +244,7 @@ class QiSyncActivity : AppCompatActivity() {
         }
         invite.addView(label("在新设备的一炁设置里填写：", 13f, cSub))
         inviteHost = label("", 14f, cText, true).apply { setPadding(0, dp(6), 0, 0) }
-        inviteCode = label("", 32f, cAccent, true).apply {
+        inviteCode = label("", 32f, cConnected, true).apply {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, dp(8), 0, dp(4))
@@ -301,7 +304,7 @@ class QiSyncActivity : AppCompatActivity() {
         syncCard.addView(message)
         syncCard.addView(
             label(
-                "同步后，电脑复制的文字会加密传到手机：打开键盘时顶部会出现卡片提示，点一下即可输入，也可长按「粘贴」。手机复制的文字同样会同步到电脑。",
+                "同步后，电脑复制的文字会加密传到手机：打开键盘时顶部会出现卡片提示，点一下即可输入，也可长按「粘贴」。手机复制的文字同样会同步到电脑，打字学到的新词也会同步到同组设备。",
                 12.5f,
                 cSub,
             ).apply { setPadding(0, dp(12), 0, 0) },
@@ -334,6 +337,23 @@ class QiSyncActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, on ->
                     QiUpdate.setBetaEnabled(this@QiSyncActivity, on)
                     checkUpdate(manual = true)
+                }
+            },
+        )
+        // 按键音、振动、键盘高度等仍由同文的「虚拟键盘」页提供，从这里进入，返回即回到本页
+        col.addView(
+            label("更多键盘设置（按键音、振动、键盘高度）›", 13f, cSub).apply {
+                setPadding(dp(4), dp(14), dp(4), dp(8))
+                setOnClickListener {
+                    startActivity(
+                        android.content.Intent(this@QiSyncActivity, com.osfans.trime.ui.main.MainActivity::class.java).apply {
+                            action = android.content.Intent.ACTION_RUN
+                            putExtra(
+                                com.osfans.trime.ui.main.MainActivity.EXTRA_SETTINGS_ROUTE,
+                                com.osfans.trime.ui.main.NavigationRoute.VirtualKeyboard as android.os.Parcelable,
+                            )
+                        },
+                    )
                 }
             },
         )
@@ -408,8 +428,8 @@ class QiSyncActivity : AppCompatActivity() {
     private fun refresh() {
         val st = QiSync.status.value
         val dotColor = when (st) {
-            QiSync.Status.Connected -> cAccent
-            QiSync.Status.Unpaired -> 0xFF8E8E93.toInt()
+            QiSync.Status.Connected -> cConnected
+            QiSync.Status.Unpaired -> cInactive
             else -> cWarn
         }
         statusDot.background = roundBg(dotColor, 5f)

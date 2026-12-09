@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>一炁输入法</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="page" id="page">
+    <!-- 1. 更新提示卡片：仅有新版本时显示 -->
+    <section class="card" id="updateCard" hidden>
+      <div class="row">
+        <h2 class="title" id="updateTitle"></h2>
+        <span class="spacer"></span>
+        <button class="btn primary" id="installBtn" type="button">下载并安装</button>
+      </div>
+      <p class="note" id="updateNote" hidden></p>
+    </section>
+
+    <!-- 2. 输入法未就绪引导卡片：仅未启用输入法时显示 -->
+    <section class="card" id="imCard" hidden>
+      <h2 class="title warn-title" id="imTitle">还差一步：启用一炁输入法</h2>
+      <ol class="steps" id="imSteps"></ol>
+      <p class="note" id="imNote" hidden></p>
+      <div class="row">
+        <button class="btn primary" id="imBtn" type="button">打开输入法设置</button>
+      </div>
+    </section>
+
+    <!-- 3. 输入方式卡片 -->
+    <section class="card">
+      <h2 class="title">输入方式</h2>
+      <div class="segmented" role="radiogroup" aria-label="输入方式">
+        <button type="button" role="radio" data-scheme="flypy" aria-checked="true">小鹤双拼</button>
+        <button type="button" role="radio" data-scheme="quanpin" aria-checked="false">全拼</button>
+      </div>
+      <div class="row">
+        <span class="label">切换快捷键</span>
+        <button class="btn" id="hotkeyBtn" type="button"></button>
+        <button class="btn" id="hotkeyReset" type="button" hidden>恢复默认</button>
+      </div>
+      <p class="note error" id="hotkeyError" hidden></p>
+      <p class="note" id="schemeNote">快捷键需包含 Ctrl 或 Alt（F1–F12 可单独使用）。也可以点候选框右侧的「双拼 / 全拼」按钮，或点任务栏的一炁图标切换。</p>
+    </section>
+
+    <!-- 4. 剪贴板与词库同步卡片 -->
+    <section class="card">
+      <h2 class="title">剪贴板与词库同步</h2>
+      <div class="row status-row">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">未配对</span>
+        <span class="spacer"></span>
+        <span class="secondary" id="serverHost"></span>
+      </div>
+
+      <!-- 未配对态 -->
+      <div class="stack" id="unpairedView">
+        <div class="form-grid">
+          <label for="serverInput">服务器地址</label>
+          <input id="serverInput" type="text" placeholder="例如 yiqi.example.com" autocomplete="off" spellcheck="false">
+          <label for="codeInput">临时密码</label>
+          <input id="codeInput" class="code-input" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="off">
+        </div>
+        <div class="row">
+          <button class="btn primary" id="joinBtn" type="button">加入同步组</button>
+          <span class="note">临时密码在已同步的设备上点「添加设备」获得。</span>
+        </div>
+        <div class="row">
+          <button class="btn" id="registerBtn" type="button">注册新同步组</button>
+          <span class="note">第一台设备用这个；临时密码在服务器上运行 yiqi-relay code 生成，10 分钟内有效。</span>
+        </div>
+      </div>
+
+      <!-- 已配对态 -->
+      <div class="stack" id="pairedView" hidden>
+        <div class="row">
+          <button class="btn primary" id="inviteBtn" type="button">添加设备…</button>
+          <button class="btn danger" id="leaveBtn" type="button">退出同步组…</button>
+        </div>
+        <p class="note">要让手机或另一台电脑加入，点「添加设备」，会生成一个 6 位临时密码。</p>
+      </div>
+
+      <!-- 邀请中态 -->
+      <div class="stack" id="inviteView" hidden>
+        <p class="note">在新设备的一炁设置里填写：</p>
+        <div class="invite-line"><span class="invite-label">服务器地址</span><span class="invite-host" id="inviteHost"></span></div>
+        <div class="invite-line"><span class="invite-label">临时密码</span><span class="invite-code" id="inviteCode"></span></div>
+        <p class="note" id="inviteTimer"></p>
+        <div class="row">
+          <button class="btn primary" id="inviteDone" type="button">完成</button>
+          <button class="btn" id="inviteRegen" type="button">重新生成</button>
+        </div>
+      </div>
+
+      <p class="message" id="syncMessage" role="status" hidden></p>
+      <p class="note">复制的文字和学到的新词会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴、直接出词。</p>
+    </section>
+
+    <!-- 5. 底部状态栏 -->
+    <footer class="footer">
+      <span class="note" id="checkMessage"></span>
+      <span class="spacer"></span>
+      <span class="note" id="versionText"></span>
+      <label class="check"><input type="checkbox" id="betaCheck"> 接受测试版更新</label>
+      <button class="btn small" id="checkBtn" type="button">检查更新</button>
+    </footer>
+  </main>
+
+  <!-- 退出同步组二次确认 -->
+  <div class="overlay" id="confirmLeave" hidden>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+      <h2 class="title" id="confirmTitle">让这台电脑退出同步组？</h2>
+      <p class="note" id="confirmBody">之后需要在其他已同步的设备上点「添加设备」才能重新加入。</p>
+      <div class="row end">
+        <button class="btn" id="confirmCancel" type="button">取消</button>
+        <button class="btn danger-fill" id="confirmOk" type="button">退出</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

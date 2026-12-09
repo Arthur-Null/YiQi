@@ -1,33 +1,40 @@
 import UIKit
 
-// C2, C3: 键盘顶部栏：空闲时左侧显示「小鹤 / 全拼」切换按钮、中间显示跨设备同步来的剪贴板气泡、右侧为工具按钮；
-// 打字时显示内联拼音与横向滑动候选词，右侧可展开更多候选。
+// C2, C3: 键盘顶部栏（42pt，对齐 design/mobile-keyboard.json topBar）：
+// 空闲态左侧设置齿轮、中间跨设备同步来的剪贴板气泡（点一下全文上屏，× 关闭）、右侧 [表情, 剪贴板面板, 双/全徽标, 收起]；
+// 打字态上方一行精简拼音，下方横向滑动候选（第一候选品牌绿高亮），右侧展开 / 收起更多候选。
 final class KeyboardTopBar: UIView {
+    var onOpenSettings: (() -> Void)?
     var onToggleScheme: (() -> Void)?
     var onSelectCandidate: ((Int) -> Void)?
     var onToggleExpandCandidates: (() -> Void)?
     var onTapClipboardSuggestion: ((String) -> Void)?
+    var onCloseClipboardSuggestion: (() -> Void)?
     var onToggleEmoji: (() -> Void)?
     var onToggleClipboardPanel: (() -> Void)?
     var onDismissKeyboard: (() -> Void)?
 
-    private let preeditBar = UIView()
-    private let preeditLabel = UILabel()
-    private let barContainer = UIView()
-
-    // 空闲态工具栏
-    private let idleStack = UIStackView()
-    private let schemeButton = UIButton(type: .system)
-    private let clipPill = UIButton(type: .system)
+    // 空闲态
+    private let idleView = UIView()
+    private let settingsButton = UIButton(type: .system)
+    private let clipPill = UIView()
+    private let clipIcon = UIImageView()
+    private let clipLabel = UILabel()
+    private let clipClose = UIButton(type: .system)
     private let rightTools = UIStackView()
+    private let schemeButton = UIButton(type: .custom)
+    private let composeSchemeButton = UIButton(type: .custom)
 
-    // 打字态候选栏
-    private let candContainer = UIView()
+    // 打字态
+    private let composeView = UIView()
+    private let preeditLabel = UILabel()
     private let candScroll = UIScrollView()
     private let candStack = UIStackView()
     private let expandButton = UIButton(type: .system)
 
     private var suggestionText: String?
+    private var shownCandidates: [QiCandidate] = []
+    private var shownHighlight = -1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -36,127 +43,164 @@ final class KeyboardTopBar: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func symbol(_ name: String, size: CGFloat = 16) -> UIImage? {
+        UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
+    }
+
     private func setupUI() {
         backgroundColor = KeyboardTheme.background
+        let h = heightAnchor.constraint(equalToConstant: KeyboardTheme.topBarHeight)
+        h.priority = .init(999)
+        h.isActive = true
 
-        let root = UIStackView(arrangedSubviews: [preeditBar, barContainer])
-        root.axis = .vertical
-        root.spacing = 0
-        root.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(root)
-        NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: topAnchor),
-            root.leadingAnchor.constraint(equalTo: leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: trailingAnchor),
-            root.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        for v in [idleView, composeView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: topAnchor),
+                v.bottomAnchor.constraint(equalTo: bottomAnchor),
+                v.leadingAnchor.constraint(equalTo: leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
+        }
+        setupIdle()
+        setupCompose()
+    }
 
-        // 拼音预编辑条
-        preeditBar.isHidden = true
-        preeditBar.backgroundColor = KeyboardTheme.pillBack
-        preeditLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        preeditLabel.textColor = KeyboardTheme.candidateHighlight
-        preeditLabel.translatesAutoresizingMaskIntoConstraints = false
-        preeditBar.addSubview(preeditLabel)
-        NSLayoutConstraint.activate([
-            preeditBar.heightAnchor.constraint(equalToConstant: 24),
-            preeditLabel.leadingAnchor.constraint(equalTo: preeditBar.leadingAnchor, constant: 12),
-            preeditLabel.trailingAnchor.constraint(lessThanOrEqualTo: preeditBar.trailingAnchor, constant: -12),
-            preeditLabel.centerYAnchor.constraint(equalTo: preeditBar.centerYAnchor),
-        ])
+    private func setupIdle() {
+        settingsButton.setImage(Self.symbol("gearshape"), for: .normal)
+        settingsButton.tintColor = KeyboardTheme.text
+        settingsButton.accessibilityLabel = "一炁设置"
+        settingsButton.addTarget(self, action: #selector(tapSettings), for: .touchUpInside)
 
-        barContainer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-
-        // 空闲态：中间为同步剪贴板圆角卡片，右侧为无底色极简图标（表情 / 剪贴板 / 双全切换 / 收起）
-        idleStack.axis = .horizontal
-        idleStack.alignment = .center
-        idleStack.spacing = 4
-        idleStack.translatesAutoresizingMaskIntoConstraints = false
-        barContainer.addSubview(idleStack)
-        NSLayoutConstraint.activate([
-            idleStack.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor, constant: 8),
-            idleStack.trailingAnchor.constraint(equalTo: barContainer.trailingAnchor, constant: -6),
-            idleStack.topAnchor.constraint(equalTo: barContainer.topAnchor),
-            idleStack.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
-        ])
-
-        // C2: 右侧紧凑的「双 / 全」圆角线框徽标按钮，与安卓端样式一致
-        schemeButton.setTitle("双", for: .normal)
-        schemeButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
-        schemeButton.setTitleColor(KeyboardTheme.text, for: .normal)
-        schemeButton.backgroundColor = .clear
-        schemeButton.layer.cornerRadius = 4.5
-        schemeButton.layer.borderWidth = 1.4
-        schemeButton.layer.borderColor = KeyboardTheme.text.cgColor
-        schemeButton.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            schemeButton.widthAnchor.constraint(equalToConstant: 20),
-            schemeButton.heightAnchor.constraint(equalToConstant: 20),
-        ])
-        schemeButton.addTarget(self, action: #selector(tapScheme), for: .touchUpInside)
-
-        // C3: 候选栏剪贴板提示圆角气泡（点一下直接输入全文）
-        clipPill.isHidden = true
-        clipPill.titleLabel?.font = .systemFont(ofSize: 13)
-        clipPill.titleLabel?.lineBreakMode = .byTruncatingTail
-        clipPill.setTitleColor(KeyboardTheme.text, for: .normal)
-        clipPill.tintColor = KeyboardTheme.candidateHighlight
+        // C3: 微信风剪贴板气泡：圆角白底卡片 + 绿色剪贴板图标 + 单行预览 + 关闭 ×
         clipPill.backgroundColor = KeyboardTheme.pillBack
-        clipPill.layer.cornerRadius = 15
-        clipPill.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
-        clipPill.setImage(UIImage(systemName: "doc.on.clipboard")?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)), for: .normal)
-        clipPill.imageEdgeInsets = UIEdgeInsets(top: 0, left: -4, bottom: 0, right: 4)
-        clipPill.addTarget(self, action: #selector(tapClipPill), for: .touchUpInside)
+        clipPill.layer.cornerRadius = KeyboardTheme.clipboardPillRadius
+        clipPill.isHidden = true
+        clipPill.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapClipPill)))
+        clipIcon.image = Self.symbol("doc.on.clipboard", size: 13)
+        clipIcon.tintColor = KeyboardTheme.candidateHighlight
+        clipIcon.contentMode = .center
+        clipLabel.font = .systemFont(ofSize: 14)
+        clipLabel.textColor = KeyboardTheme.text
+        clipLabel.lineBreakMode = .byTruncatingTail
+        clipClose.setImage(Self.symbol("xmark", size: 11), for: .normal)
+        clipClose.tintColor = KeyboardTheme.hint
+        clipClose.accessibilityLabel = "关闭剪贴板提示"
+        clipClose.addTarget(self, action: #selector(tapClipClose), for: .touchUpInside)
+        let pillStack = UIStackView(arrangedSubviews: [clipIcon, clipLabel, clipClose])
+        pillStack.axis = .horizontal
+        pillStack.alignment = .center
+        pillStack.spacing = 6
+        pillStack.translatesAutoresizingMaskIntoConstraints = false
+        clipPill.addSubview(pillStack)
+        NSLayoutConstraint.activate([
+            pillStack.leadingAnchor.constraint(equalTo: clipPill.leadingAnchor, constant: 10),
+            pillStack.trailingAnchor.constraint(equalTo: clipPill.trailingAnchor, constant: -2),
+            pillStack.topAnchor.constraint(equalTo: clipPill.topAnchor),
+            pillStack.bottomAnchor.constraint(equalTo: clipPill.bottomAnchor),
+            clipIcon.widthAnchor.constraint(equalToConstant: 16),
+            clipClose.widthAnchor.constraint(equalToConstant: 28),
+            clipClose.heightAnchor.constraint(equalToConstant: 28),
+        ])
 
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let badgeHolder = schemeBadge(schemeButton)
 
         rightTools.axis = .horizontal
-        rightTools.spacing = 4
         rightTools.alignment = .center
-        rightTools.setContentHuggingPriority(.required, for: .horizontal)
-        rightTools.addArrangedSubview(iconButton("face.smiling", action: #selector(tapEmoji)))
-        rightTools.addArrangedSubview(iconButton("doc.on.clipboard", action: #selector(tapClipPanel)))
-        rightTools.addArrangedSubview(schemeButton)
-        rightTools.addArrangedSubview(iconButton("chevron.down", action: #selector(tapDismiss)))
+        rightTools.spacing = 2
+        rightTools.addArrangedSubview(iconButton("face.smiling", label: "表情", action: #selector(tapEmoji)))
+        rightTools.addArrangedSubview(iconButton("clipboard", label: "剪贴板", action: #selector(tapClipPanel)))
+        rightTools.addArrangedSubview(badgeHolder)
+        rightTools.addArrangedSubview(iconButton("chevron.down", label: "收起键盘", action: #selector(tapDismiss)))
 
-        idleStack.addArrangedSubview(clipPill)
-        idleStack.addArrangedSubview(spacer)
-        idleStack.addArrangedSubview(rightTools)
-
-        // 打字态候选栏
-        candContainer.isHidden = true
-        candContainer.translatesAutoresizingMaskIntoConstraints = false
-        barContainer.addSubview(candContainer)
+        for v in [settingsButton, clipPill, rightTools] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            idleView.addSubview(v)
+        }
         NSLayoutConstraint.activate([
-            candContainer.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor),
-            candContainer.trailingAnchor.constraint(equalTo: barContainer.trailingAnchor),
-            candContainer.topAnchor.constraint(equalTo: barContainer.topAnchor),
-            candContainer.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+            settingsButton.leadingAnchor.constraint(equalTo: idleView.leadingAnchor, constant: 4),
+            settingsButton.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
+            settingsButton.widthAnchor.constraint(equalToConstant: 36),
+            settingsButton.heightAnchor.constraint(equalToConstant: 36),
+
+            rightTools.trailingAnchor.constraint(equalTo: idleView.trailingAnchor, constant: -4),
+            rightTools.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
+
+            clipPill.leadingAnchor.constraint(equalTo: settingsButton.trailingAnchor, constant: 4),
+            clipPill.trailingAnchor.constraint(lessThanOrEqualTo: rightTools.leadingAnchor, constant: -6),
+            clipPill.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
+            clipPill.heightAnchor.constraint(equalToConstant: 32),
         ])
+    }
+
+    // C2: 「双 / 全」圆角线框徽标，与安卓 QiBadgeDrawable 一致；空闲态和打字态各一个
+    private func schemeBadge(_ button: UIButton) -> UIView {
+        button.setTitle("双", for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
+        button.setTitleColor(KeyboardTheme.text, for: .normal)
+        button.layer.cornerRadius = 4.5
+        button.layer.borderWidth = 1.4
+        button.accessibilityLabel = "切换小鹤双拼 / 全拼"
+        button.addTarget(self, action: #selector(tapScheme), for: .touchUpInside)
+        let holder = UIView()
+        holder.addSubview(button)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            holder.widthAnchor.constraint(equalToConstant: 36),
+            holder.heightAnchor.constraint(equalToConstant: 36),
+            button.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            button.widthAnchor.constraint(equalToConstant: 20),
+            button.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        holder.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapScheme)))
+        return holder
+    }
+
+    private func setupCompose() {
+        composeView.isHidden = true
+
+        preeditLabel.font = .systemFont(ofSize: 12)
+        preeditLabel.textColor = KeyboardTheme.hint
+        preeditLabel.translatesAutoresizingMaskIntoConstraints = false
 
         candScroll.showsHorizontalScrollIndicator = false
+        KeyboardTheme.disableEdgeEffects(candScroll)
         candScroll.translatesAutoresizingMaskIntoConstraints = false
         candStack.axis = .horizontal
         candStack.alignment = .center
-        candStack.spacing = 4
+        candStack.spacing = 2
         candStack.translatesAutoresizingMaskIntoConstraints = false
         candScroll.addSubview(candStack)
 
-        expandButton.setImage(UIImage(systemName: "chevron.down")?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)), for: .normal)
+        expandButton.setImage(Self.symbol("chevron.down", size: 14), for: .normal)
         expandButton.tintColor = KeyboardTheme.text
+        expandButton.accessibilityLabel = "展开更多候选"
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.addTarget(self, action: #selector(tapExpand), for: .touchUpInside)
 
-        candContainer.addSubview(candScroll)
-        candContainer.addSubview(expandButton)
+        // 打字途中也能点「双 / 全」：切换后正在输入的拼音按新方案重新出词
+        let composeBadge = schemeBadge(composeSchemeButton)
+
+        composeView.addSubview(preeditLabel)
+        composeView.addSubview(candScroll)
+        composeView.addSubview(composeBadge)
+        composeView.addSubview(expandButton)
         NSLayoutConstraint.activate([
-            candScroll.leadingAnchor.constraint(equalTo: candContainer.leadingAnchor, constant: 6),
-            candScroll.topAnchor.constraint(equalTo: candContainer.topAnchor),
-            candScroll.bottomAnchor.constraint(equalTo: candContainer.bottomAnchor),
-            candScroll.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor, constant: -2),
+            preeditLabel.leadingAnchor.constraint(equalTo: composeView.leadingAnchor, constant: 12),
+            preeditLabel.trailingAnchor.constraint(lessThanOrEqualTo: composeBadge.leadingAnchor, constant: -4),
+            preeditLabel.topAnchor.constraint(equalTo: composeView.topAnchor, constant: 1),
+            preeditLabel.heightAnchor.constraint(equalToConstant: 14),
+
+            candScroll.leadingAnchor.constraint(equalTo: composeView.leadingAnchor, constant: 4),
+            candScroll.topAnchor.constraint(equalTo: preeditLabel.bottomAnchor),
+            candScroll.bottomAnchor.constraint(equalTo: composeView.bottomAnchor),
+            candScroll.trailingAnchor.constraint(equalTo: composeBadge.leadingAnchor, constant: -2),
+
+            composeBadge.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor),
+            composeBadge.centerYAnchor.constraint(equalTo: composeView.centerYAnchor),
 
             candStack.leadingAnchor.constraint(equalTo: candScroll.contentLayoutGuide.leadingAnchor),
             candStack.trailingAnchor.constraint(equalTo: candScroll.contentLayoutGuide.trailingAnchor),
@@ -164,59 +208,84 @@ final class KeyboardTopBar: UIView {
             candStack.bottomAnchor.constraint(equalTo: candScroll.contentLayoutGuide.bottomAnchor),
             candStack.heightAnchor.constraint(equalTo: candScroll.frameLayoutGuide.heightAnchor),
 
-            expandButton.trailingAnchor.constraint(equalTo: candContainer.trailingAnchor, constant: -6),
-            expandButton.centerYAnchor.constraint(equalTo: candContainer.centerYAnchor),
-            expandButton.widthAnchor.constraint(equalToConstant: 34),
-            expandButton.heightAnchor.constraint(equalToConstant: 34),
+            expandButton.trailingAnchor.constraint(equalTo: composeView.trailingAnchor, constant: -4),
+            expandButton.centerYAnchor.constraint(equalTo: composeView.centerYAnchor),
+            expandButton.widthAnchor.constraint(equalToConstant: 36),
+            expandButton.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
-    private func iconButton(_ sfName: String, action: Selector) -> UIButton {
+    private func iconButton(_ sfName: String, label: String, action: Selector) -> UIButton {
         let b = UIButton(type: .system)
-        b.setImage(UIImage(systemName: sfName)?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        b.setImage(Self.symbol(sfName), for: .normal)
         b.tintColor = KeyboardTheme.text
-        b.backgroundColor = .clear
-        b.layer.cornerRadius = 16
+        b.accessibilityLabel = label
         b.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            b.widthAnchor.constraint(equalToConstant: 32),
-            b.heightAnchor.constraint(equalToConstant: 32),
+            b.widthAnchor.constraint(equalToConstant: 36),
+            b.heightAnchor.constraint(equalToConstant: 36),
         ])
         b.addTarget(self, action: action, for: .touchUpInside)
         return b
     }
 
+    private func refreshBadgeBorders() {
+        let c = KeyboardTheme.text.resolvedColor(with: traitCollection).cgColor
+        schemeButton.layer.borderColor = c
+        composeSchemeButton.layer.borderColor = c
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        refreshBadgeBorders()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        refreshBadgeBorders()
+    }
+
     func update(snapshot: QiRimeSnapshot, clipSuggestion: String?, expanded: Bool) {
-        schemeButton.setTitle(snapshot.schema == .flypy ? "双" : "全", for: .normal)
+        let badge = snapshot.schema == .flypy ? "双" : "全"
+        schemeButton.setTitle(badge, for: .normal)
+        composeSchemeButton.setTitle(badge, for: .normal)
+
         suggestionText = clipSuggestion
         if let s = clipSuggestion, !s.isEmpty {
             let clean = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-            let preview = clean.count > 24 ? String(clean.prefix(24)) + "…" : clean
-            clipPill.setTitle(preview, for: .normal)
+            clipLabel.text = clean.count > 24 ? String(clean.prefix(24)) + "…" : clean
             clipPill.isHidden = false
         } else {
             clipPill.isHidden = true
         }
 
         let composing = snapshot.isComposing
-        preeditBar.isHidden = snapshot.preedit.isEmpty
+        idleView.isHidden = composing
+        composeView.isHidden = !composing
         preeditLabel.text = snapshot.preedit
-        idleStack.isHidden = composing
-        candContainer.isHidden = !composing
 
-        let iconName = expanded ? "chevron.up" : "chevron.down"
-        expandButton.setImage(UIImage(systemName: iconName)?.withConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)), for: .normal)
+        expandButton.setImage(Self.symbol(expanded ? "chevron.up" : "chevron.down", size: 14), for: .normal)
+        expandButton.accessibilityLabel = expanded ? "收起候选" : "展开更多候选"
 
+        guard snapshot.candidates != shownCandidates || snapshot.highlightedIndex != shownHighlight else { return }
+        shownCandidates = snapshot.candidates
+        shownHighlight = snapshot.highlightedIndex
         candStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (idx, cand) in snapshot.candidates.enumerated() {
-            let b = UIButton(type: .system)
-            let title = cand.comment.isEmpty ? cand.text : "\(cand.text) \(cand.comment)"
-            b.setTitle(title, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 18, weight: idx == snapshot.highlightedIndex ? .medium : .regular)
-            b.setTitleColor(idx == snapshot.highlightedIndex ? KeyboardTheme.candidateHighlight : KeyboardTheme.text, for: .normal)
-            b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            let b = UIButton(type: .custom)
+            let hl = idx == snapshot.highlightedIndex
+            let title = NSMutableAttributedString(string: cand.text, attributes: [
+                .font: UIFont.systemFont(ofSize: 18, weight: hl ? .medium : .regular),
+                .foregroundColor: hl ? KeyboardTheme.candidateHighlight : KeyboardTheme.text,
+            ])
+            if !cand.comment.isEmpty {
+                title.append(NSAttributedString(string: " " + cand.comment, attributes: [
+                    .font: UIFont.systemFont(ofSize: 12),
+                    .foregroundColor: KeyboardTheme.hint,
+                ]))
+            }
+            b.setAttributedTitle(title, for: .normal)
+            b.contentEdgeInsets = UIEdgeInsets(top: 2, left: 10, bottom: 2, right: 10)
             b.tag = idx
             b.addTarget(self, action: #selector(tapCand(_:)), for: .touchUpInside)
             candStack.addArrangedSubview(b)
@@ -224,10 +293,12 @@ final class KeyboardTopBar: UIView {
         candScroll.setContentOffset(.zero, animated: false)
     }
 
+    @objc private func tapSettings() { onOpenSettings?() }
     @objc private func tapScheme() { onToggleScheme?() }
     @objc private func tapClipPill() {
         if let s = suggestionText { onTapClipboardSuggestion?(s) }
     }
+    @objc private func tapClipClose() { onCloseClipboardSuggestion?() }
     @objc private func tapEmoji() { onToggleEmoji?() }
     @objc private func tapClipPanel() { onToggleClipboardPanel?() }
     @objc private func tapDismiss() { onDismissKeyboard?() }

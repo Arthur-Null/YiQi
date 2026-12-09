@@ -158,6 +158,42 @@ final class Model: ObservableObject {
     }
 }
 
+// C6: 设置窗配色、圆角与状态圆点取自 design/tokens.json（settingsApp / status），自动跟随系统深浅色。
+enum QiColor {
+    private static func token(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
+    }
+
+    static let canvas = token(0xF2F3F7, 0x121214)
+    static let card = token(0xFFFFFF, 0x1E1E21)
+    static let border = token(0xE2E4EA, 0x3A3A3F)
+    static let accent = token(0x2FB36D, 0x2BAA66)
+    static let connected = token(0x2FB36D, 0x3CC87D)
+    static let warning = token(0xE68A00, 0xE68A00)
+    static let danger = token(0xE05252, 0xE05252)
+    static let inactive = token(0x8E8E93, 0x8E8E93)
+}
+
+private struct Card<Content: View>: View {
+    var title: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title { Text(title).font(.headline) }
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(QiColor.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(QiColor.border, lineWidth: 1))
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: Model
 
@@ -168,18 +204,17 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if let u = model.update {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("有新版本 \(u.version)（当前 \(Updater.current)）").font(.headline)
-                            Button("下载并安装") { model.installUpdate() }
-                        }
-                        if let m = model.updateMessage { note(m) }
-                    }.padding(6)
+                Card {
+                    HStack {
+                        Text("有新版本 \(u.version)（当前 \(Updater.current)）").font(.headline)
+                        Spacer()
+                        Button("下载并安装") { model.installUpdate() }.buttonStyle(.borderedProminent)
+                    }
+                    if let m = model.updateMessage { note(m) }
                 }
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
+            if !Rime.squirrelInstalled || !model.inputSourceReady {
+                Card {
                     if !Rime.squirrelInstalled {
                         Text("还没有装好输入法本体，请重新打开安装包。").foregroundStyle(.red)
                     } else if !model.inputSourceReady {
@@ -189,10 +224,12 @@ struct SettingsView: View {
                             Text("1. 点下面的「打开输入法设置」\n2. 在「文字输入」的「输入法」一行点「编辑…」，再点左下角的 +\n3. 左边选「简体中文」，右边选「一炁输入法」，点「添加」")
                                 .font(.callout).fixedSize(horizontal: false, vertical: true)
                             note("如果列表里找不到「一炁输入法」：第一次安装后需要注销并重新登录一次 Mac，系统才会列出它。添加好后这里会自动消失，一炁会直接切换过去。")
-                            Button("打开输入法设置") { Rime.openInputSourceSettings() }
+                            Button("打开输入法设置") { Rime.openInputSourceSettings() }.buttonStyle(.borderedProminent)
                         }
-                        Divider()
                     }
+                }
+            }
+            Card(title: "输入方式") {
                     Picker("", selection: Binding(get: { model.scheme }, set: { model.choose($0) })) {
                         ForEach(Scheme.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -209,17 +246,16 @@ struct SettingsView: View {
                         }
                     }
                     note("快捷键需包含 Ctrl 或 Option（F1–F12 可单独使用）。也可以点菜单栏的一炁图标，选「切换至全拼 / 小鹤双拼」。")
-                }.padding(6)
-            } label: { Text("输入方式").font(.headline) }
+            }
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Circle().fill(model.status == .connected ? .green : (model.status == .unpaired ? .gray : .orange))
+            Card(title: "剪贴板与词库同步") {
+                    HStack(spacing: 8) {
+                        Circle().fill(model.status == .connected ? QiColor.connected : (model.status == .unpaired ? QiColor.inactive : QiColor.warning))
                             .frame(width: 8, height: 8)
                         Text(model.status.label)
+                        Spacer()
                         if let host = model.serverHost {
-                            Text("服务器：\(host)").foregroundStyle(.secondary)
+                            Text(host).foregroundStyle(.secondary)
                         }
                     }
                     if model.pairCode != nil {
@@ -227,8 +263,8 @@ struct SettingsView: View {
                             inviteView(code)
                         } else {
                             HStack {
-                                Button("添加设备…") { model.startInvite() }
-                                Button("退出同步组…") { model.leave() }
+                                Button("添加设备…") { model.startInvite() }.buttonStyle(.borderedProminent)
+                                Button("退出同步组…") { model.leave() }.foregroundStyle(QiColor.danger)
                             }
                             note("要让手机或另一台电脑加入，点「添加设备」，会生成一个 6 位临时密码。")
                         }
@@ -244,7 +280,7 @@ struct SettingsView: View {
                             }
                         }
                         HStack {
-                            Button("加入同步组") { model.join() }.disabled(model.busy)
+                            Button("加入同步组") { model.join() }.buttonStyle(.borderedProminent).disabled(model.busy)
                             note("临时密码在已同步的设备上点「添加设备」获得。")
                         }
                         HStack {
@@ -253,11 +289,10 @@ struct SettingsView: View {
                         }
                     }
                     if let m = model.message {
-                        Text(m).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Text(m).font(.callout).foregroundStyle(QiColor.warning).fixedSize(horizontal: false, vertical: true)
                     }
-                    note("复制的文字会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴即可。")
-                }.padding(6)
-            } label: { Text("剪贴板同步").font(.headline) }
+                    note("复制的文字和学到的新词会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴、直接出词。")
+            }
             HStack(spacing: 8) {
                 Spacer()
                 if model.update == nil, let m = model.updateMessage {
@@ -271,6 +306,8 @@ struct SettingsView: View {
 
         .padding(20)
         .frame(width: 560)
+        .background(QiColor.canvas)
+        .tint(QiColor.accent)
     }
 
     private func inviteView(_ code: String) -> some View {
@@ -288,7 +325,7 @@ struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             HStack {
-                Button("完成") { model.stopInvite() }
+                Button("完成") { model.stopInvite() }.buttonStyle(.borderedProminent)
                 Button("重新生成") { model.startInvite() }
             }
         }
