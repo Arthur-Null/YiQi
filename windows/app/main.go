@@ -11,6 +11,12 @@ import (
 var version = "1.3.1"
 
 func main() {
+	// 设置窗口子进程：由主进程以 `--ui <主进程窗口句柄>` 启动，不参与单实例互斥。
+	if len(os.Args) >= 3 && os.Args[1] == "--ui" {
+		runSettingsUI(os.Args[2])
+		return
+	}
+
 	background := false
 	forceSettings := false
 	for _, arg := range os.Args[1:] {

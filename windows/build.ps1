@@ -56,6 +56,14 @@ go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi
 if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
 Pop-Location
 
+# C6: 共享设置页 desktop-ui（WebView2 加载，ADR-001），不含说明文档
+$UiStage = "$Stage\desktop-ui"
+New-Item -ItemType Directory -Force -Path $UiStage | Out-Null
+Get-ChildItem -Force "$Root\desktop-ui" | Where-Object { $_.Extension -ne ".md" } | ForEach-Object {
+    Copy-Item -Recurse -Force $_.FullName "$UiStage\$($_.Name)"
+}
+if (-not (Test-Path "$UiStage\index.html")) { throw "desktop-ui is missing" }
+
 # 4. 使用 NSIS 打包安装程序
 makensis /V2 "$Root\windows\installer\yiqi.nsi"
 if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed" }

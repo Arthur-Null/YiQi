@@ -37,6 +37,11 @@ python3 "$ROOT/windows/inputmethod/stage.py" "$RUNTIME" "$STAGE"
     go build -ldflags "-H=windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/YiQi.exe" .
 )
 
+# C6: 共享设置页 desktop-ui（WebView2 加载，ADR-001），不含说明文档
+mkdir -p "$STAGE/desktop-ui"
+rsync -a --delete --exclude '*.md' "$ROOT/desktop-ui/" "$STAGE/desktop-ui/"
+test -f "$STAGE/desktop-ui/index.html"
+
 # 4. 使用 NSIS 打包安装程序
 makensis -V2 "$ROOT/windows/installer/yiqi.nsi"
 echo "$ROOT/dist/YiQi-Windows-Setup.exe"

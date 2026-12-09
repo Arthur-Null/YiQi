@@ -6,24 +6,47 @@ import (
 	"qi/sync/client"
 )
 
-// C2: Windows 快捷键录制生成与 qi_switch.lua 一致的 Rime 写法，并拒绝无修饰键的普通字母。
-func TestHotkeyFromVK(t *testing.T) {
-	h, ok := HotkeyFromVK(0x31, true, false, true)
-	if !ok || !h.Equal(client.DefaultHotkey) {
-		t.Fatalf("got %+v (%v), want %+v", h, ok, client.DefaultHotkey)
+// C2: 设置页按物理键位 code 上报快捷键，换算成 Rime 写法；规则与 Linux 版一致，Ctrl + Shift + Digit1 等于默认快捷键。
+func TestHotkeyFromCode(t *testing.T) {
+	cases := []struct {
+		code                   string
+		ctrl, alt, shift, meta bool
+		label                  string
+		rime                   []string
+	}{
+		{"Digit1", true, false, true, false, "Ctrl + Shift + 1", []string{"Control+Shift+1", "Control+Shift+exclam"}},
+		{"KeyK", true, true, false, false, "Ctrl + Alt + K", []string{"Control+Alt+k"}},
+		{"F9", false, false, false, false, "F9", []string{"F9"}},
+		{"F12", false, false, true, false, "Shift + F12", []string{"Shift+F12"}},
+		{"Backquote", false, true, false, false, "Alt + `", []string{"Alt+grave"}},
+		{"Quote", true, false, true, false, "Ctrl + Shift + '", []string{"Control+Shift+apostrophe", "Control+Shift+quotedbl"}},
+		{"Numpad3", true, false, false, false, "Ctrl + Num 3", []string{"Control+KP_3"}},
+		{"Space", true, false, false, false, "Ctrl + Space", []string{"Control+space"}},
 	}
-	h, ok = HotkeyFromVK(0x4B, true, true, false)
-	if !ok || h.Label != "Ctrl + Alt + K" || len(h.Rime) != 1 || h.Rime[0] != "Control+Alt+k" {
-		t.Fatalf("unexpected Ctrl+Alt+K: %+v (%v)", h, ok)
+	for _, c := range cases {
+		h, reason := HotkeyFromCode(c.code, c.ctrl, c.alt, c.shift, c.meta)
+		if reason != "" || !h.Equal(client.Hotkey{Label: c.label, Rime: c.rime}) {
+			t.Errorf("%s: got %+v (%q), want %s %v", c.code, h, reason, c.label, c.rime)
+		}
 	}
-	h, ok = HotkeyFromVK(0x77, false, false, false) // F8
-	if !ok || h.Label != "F8" || h.Rime[0] != "F8" {
-		t.Fatalf("unexpected F8: %+v (%v)", h, ok)
+	if h, _ := HotkeyFromCode("Digit1", true, false, true, false); !h.Equal(client.DefaultHotkey) {
+		t.Errorf("Ctrl+Shift+1 should equal default, got %+v", h)
 	}
-	if _, ok := HotkeyFromVK(0x41, false, false, false); ok {
-		t.Fatal("bare letter A should be rejected")
+	rejects := []struct {
+		code                   string
+		ctrl, alt, shift, meta bool
+		want                   string
+	}{
+		{"KeyA", false, false, true, false, hotkeyRule},
+		{"KeyA", false, false, false, false, hotkeyRule},
+		{"KeyA", true, false, false, true, hotkeyNoWinKey},
+		{"ArrowUp", true, false, false, false, hotkeyUnsupport},
+		{"F25", false, false, false, false, hotkeyUnsupport},
+		{"", true, false, false, false, hotkeyUnsupport},
 	}
-	if _, ok := HotkeyFromVK(0x41, false, false, true); ok {
-		t.Fatal("Shift+A without Ctrl/Alt should be rejected")
+	for _, r := range rejects {
+		if _, reason := HotkeyFromCode(r.code, r.ctrl, r.alt, r.shift, r.meta); reason != r.want {
+			t.Errorf("%s ctrl=%v alt=%v meta=%v: got %q, want %q", r.code, r.ctrl, r.alt, r.meta, reason, r.want)
+		}
 	}
 }

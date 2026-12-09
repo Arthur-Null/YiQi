@@ -13,10 +13,9 @@ import (
 )
 
 var (
-	regAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
-	regCreateEx = regAdvapi32.NewProc("RegCreateKeyExW")
-	regSetValue = regAdvapi32.NewProc("RegSetValueExW")
-	regCloseKey = regAdvapi32.NewProc("RegCloseKey")
+	regCreateEx = advapi32.NewProc("RegCreateKeyExW")
+	regSetValue = advapi32.NewProc("RegSetValueExW")
+	regCloseKey = advapi32.NewProc("RegCloseKey")
 )
 
 func appDataDir() string {

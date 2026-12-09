@@ -11,135 +11,137 @@ import (
 )
 
 var (
-	user32                     = syscall.NewLazyDLL("user32.dll")
-	kernel32                   = syscall.NewLazyDLL("kernel32.dll")
-	gdi32                      = syscall.NewLazyDLL("gdi32.dll")
-	shell32                    = syscall.NewLazyDLL("shell32.dll")
-	comctl32                   = syscall.NewLazyDLL("comctl32.dll")
-	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
-	procDestroyWindow          = user32.NewProc("DestroyWindow")
-	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
-	procShowWindow             = user32.NewProc("ShowWindow")
-	procUpdateWindow           = user32.NewProc("UpdateWindow")
-	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
-	procGetMessageW            = user32.NewProc("GetMessageW")
-	procTranslateMessage       = user32.NewProc("TranslateMessage")
-	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
-	procPostMessageW           = user32.NewProc("PostMessageW")
-	procSendMessageW           = user32.NewProc("SendMessageW")
-	procSetWindowTextW         = user32.NewProc("SetWindowTextW")
-	procGetWindowTextLengthW   = user32.NewProc("GetWindowTextLengthW")
-	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
-	procEnableWindow           = user32.NewProc("EnableWindow")
-	procMoveWindow             = user32.NewProc("MoveWindow")
-	procSetTimer               = user32.NewProc("SetTimer")
-	procKillTimer              = user32.NewProc("KillTimer")
-	procMessageBoxW            = user32.NewProc("MessageBoxW")
-	procFindWindowW            = user32.NewProc("FindWindowW")
-	procRegisterWindowMessageW = user32.NewProc("RegisterWindowMessageW")
-	procLoadCursorW            = user32.NewProc("LoadCursorW")
-	procLoadIconW              = user32.NewProc("LoadIconW")
-	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
-	procGetDpiForSystem        = user32.NewProc("GetDpiForSystem")
-	procSetProcessDpiAwareCtx  = user32.NewProc("SetProcessDpiAwarenessContext")
-	procGetKeyState            = user32.NewProc("GetKeyState")
-	procSetFocus               = user32.NewProc("SetFocus")
-	procCreatePopupMenu        = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW            = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu         = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu            = user32.NewProc("DestroyMenu")
-	procGetCursorPos           = user32.NewProc("GetCursorPos")
-	procAddClipboardListener   = user32.NewProc("AddClipboardFormatListener")
-	procOpenClipboard          = user32.NewProc("OpenClipboard")
-	procCloseClipboard         = user32.NewProc("CloseClipboard")
-	procEmptyClipboard         = user32.NewProc("EmptyClipboard")
-	procGetClipboardData       = user32.NewProc("GetClipboardData")
-	procSetClipboardData       = user32.NewProc("SetClipboardData")
-	procIsClipboardFormatAvail = user32.NewProc("IsClipboardFormatAvailable")
-	procGetClipboardSeqNum     = user32.NewProc("GetClipboardSequenceNumber")
-	procInvalidateRect         = user32.NewProc("InvalidateRect")
-	procSetBkMode              = gdi32.NewProc("SetBkMode")
-	procSetTextColor           = gdi32.NewProc("SetTextColor")
-	procCreateSolidBrush       = gdi32.NewProc("CreateSolidBrush")
-	procCreateFontW            = gdi32.NewProc("CreateFontW")
-	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
-	procCreateMutexW           = kernel32.NewProc("CreateMutexW")
-	procGlobalAlloc            = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock             = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock           = kernel32.NewProc("GlobalUnlock")
-	procGlobalFree             = kernel32.NewProc("GlobalFree")
-	procShellExecuteW          = shell32.NewProc("ShellExecuteW")
-	procShellNotifyIconW       = shell32.NewProc("Shell_NotifyIconW")
-	procInitCommonControlsEx   = comctl32.NewProc("InitCommonControlsEx")
+	user32                       = syscall.NewLazyDLL("user32.dll")
+	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
+	gdi32                        = syscall.NewLazyDLL("gdi32.dll")
+	shell32                      = syscall.NewLazyDLL("shell32.dll")
+	dwmapi                       = syscall.NewLazyDLL("dwmapi.dll")
+	advapi32                     = syscall.NewLazyDLL("advapi32.dll")
+	procRegisterClassExW         = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW          = user32.NewProc("CreateWindowExW")
+	procDestroyWindow            = user32.NewProc("DestroyWindow")
+	procDefWindowProcW           = user32.NewProc("DefWindowProcW")
+	procShowWindow               = user32.NewProc("ShowWindow")
+	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
+	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
+	procGetMessageW              = user32.NewProc("GetMessageW")
+	procTranslateMessage         = user32.NewProc("TranslateMessage")
+	procDispatchMessageW         = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage          = user32.NewProc("PostQuitMessage")
+	procPostMessageW             = user32.NewProc("PostMessageW")
+	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
+	procSetTimer                 = user32.NewProc("SetTimer")
+	procKillTimer                = user32.NewProc("KillTimer")
+	procMessageBoxW              = user32.NewProc("MessageBoxW")
+	procFindWindowW              = user32.NewProc("FindWindowW")
+	procIsWindow                 = user32.NewProc("IsWindow")
+	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
+	procIsIconic                 = user32.NewProc("IsIconic")
+	procRegisterWindowMessageW   = user32.NewProc("RegisterWindowMessageW")
+	procLoadCursorW              = user32.NewProc("LoadCursorW")
+	procLoadIconW                = user32.NewProc("LoadIconW")
+	procSetWindowPos             = user32.NewProc("SetWindowPos")
+	procGetWindowRect            = user32.NewProc("GetWindowRect")
+	procGetClientRect            = user32.NewProc("GetClientRect")
+	procFillRect                 = user32.NewProc("FillRect")
+	procInvalidateRect           = user32.NewProc("InvalidateRect")
+	procAdjustWindowRectEx       = user32.NewProc("AdjustWindowRectEx")
+	procAdjustWindowRectExForDpi = user32.NewProc("AdjustWindowRectExForDpi")
+	procGetDpiForSystem          = user32.NewProc("GetDpiForSystem")
+	procGetDpiForWindow          = user32.NewProc("GetDpiForWindow")
+	procSetProcessDpiAwareCtx    = user32.NewProc("SetProcessDpiAwarenessContext")
+	procMonitorFromWindow        = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW          = user32.NewProc("GetMonitorInfoW")
+	procCreatePopupMenu          = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW              = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu           = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu              = user32.NewProc("DestroyMenu")
+	procGetCursorPos             = user32.NewProc("GetCursorPos")
+	procAddClipboardListener     = user32.NewProc("AddClipboardFormatListener")
+	procOpenClipboard            = user32.NewProc("OpenClipboard")
+	procCloseClipboard           = user32.NewProc("CloseClipboard")
+	procEmptyClipboard           = user32.NewProc("EmptyClipboard")
+	procGetClipboardData         = user32.NewProc("GetClipboardData")
+	procSetClipboardData         = user32.NewProc("SetClipboardData")
+	procIsClipboardFormatAvail   = user32.NewProc("IsClipboardFormatAvailable")
+	procGetClipboardSeqNum       = user32.NewProc("GetClipboardSequenceNumber")
+	procCreateSolidBrush         = gdi32.NewProc("CreateSolidBrush")
+	procDeleteObject             = gdi32.NewProc("DeleteObject")
+	procGetModuleHandleW         = kernel32.NewProc("GetModuleHandleW")
+	procCreateMutexW             = kernel32.NewProc("CreateMutexW")
+	procGlobalAlloc              = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock               = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock             = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree               = kernel32.NewProc("GlobalFree")
+	procShellExecuteW            = shell32.NewProc("ShellExecuteW")
+	procShellNotifyIconW         = shell32.NewProc("Shell_NotifyIconW")
+	procDwmSetWindowAttribute    = dwmapi.NewProc("DwmSetWindowAttribute")
+	procRegOpenKeyExW            = advapi32.NewProc("RegOpenKeyExW")
+	procRegQueryValueExW         = advapi32.NewProc("RegQueryValueExW")
+	procRegEnumKeyExW            = advapi32.NewProc("RegEnumKeyExW")
+	procRegEnumValueW            = advapi32.NewProc("RegEnumValueW")
+	procRegCloseKey              = advapi32.NewProc("RegCloseKey")
 )
 
 const (
-	cfUnicodeText    = 13
-	gmemMoveable     = 0x0002
-	wmDestroy        = 0x0002
-	wmClose          = 0x0010
-	wmCommand        = 0x0111
-	wmTimer          = 0x0113
-	wmKeyDown        = 0x0100
-	wmSysKeyDown     = 0x0104
-	wmCtlColorStatic = 0x0138
-	wmClipboardUpd   = 0x031D
-	wmApp            = 0x8000
-	wmTray           = wmApp + 1
-	wmRefreshUI      = wmApp + 2
-	wmShowSettings   = wmApp + 3
-	wmLButtonUp      = 0x0202
-	wmLButtonDblClk  = 0x0203
-	wmRButtonUp      = 0x0205
-	swHide           = 0
-	swShow           = 5
-	swRestore        = 9
-	wsOverlapped     = 0x00000000
-	wsCaption        = 0x00C00000
-	wsSysMenu        = 0x00080000
-	wsMinimizeBox    = 0x00020000
-	wsChild          = 0x40000000
-	wsVisible        = 0x10000000
-	wsTabStop        = 0x00010000
-	wsGroup          = 0x00020000
-	wsBorder         = 0x00800000
-	wsExClientEdge   = 0x00000200
-	bsPushButton     = 0x00000000
-	bsAutoRadio      = 0x00000009
-	bsAutoCheckBox   = 0x00000003
-	bsGroupBox       = 0x00000007
-	bmSetCheck       = 0x00F1
-	bmGetCheck       = 0x00F0
-	bstUnchecked     = 0
-	bstChecked       = 1
-	esAutoHScroll    = 0x0080
-	ssLeft           = 0x00000000
-	wmSetFont        = 0x0030
-	emSetCueBanner   = 0x1501
-	mbOKCancel       = 0x00000001
-	mbIconQuestion   = 0x00000020
-	idOK             = 1
-	nimAdd           = 0x00000000
-	nimModify        = 0x00000001
-	nimDelete        = 0x00000002
-	nifMessage       = 0x00000001
-	nifIcon          = 0x00000002
-	nifTip           = 0x00000004
-	mfString         = 0x00000000
-	mfSeparator      = 0x00000800
-	tpmRightButton   = 0x0002
-	tpmBottomAlign   = 0x0020
-	tpmReturnCmd     = 0x0100
-	idcArrow         = 32512
-	idiApplication   = 32512
-	vkEscape         = 0x1B
-	vkControl        = 0x11
-	vkMenu           = 0x12
-	vkShift          = 0x10
-	smCxScreen       = 0
-	smCyScreen       = 1
+	cfUnicodeText     = 13
+	gmemMoveable      = 0x0002
+	wmMove            = 0x0003
+	wmSize            = 0x0005
+	wmDestroy         = 0x0002
+	wmSetFocus        = 0x0007
+	wmClose           = 0x0010
+	wmEraseBkgnd      = 0x0014
+	wmSettingChange   = 0x001A
+	wmCopyData        = 0x004A
+	wmTimer           = 0x0113
+	wmDpiChanged      = 0x02E0
+	wmClipboardUpd    = 0x031D
+	wmApp             = 0x8000
+	wmTray            = wmApp + 1
+	wmRefreshUI       = wmApp + 2
+	wmShowSettings    = wmApp + 3
+	wmUIExited        = wmApp + 4
+	wmUIDispatch      = wmApp + 10
+	wmUIApplyState    = wmApp + 11
+	wmUIReload        = wmApp + 12
+	wmLButtonUp       = 0x0202
+	wmLButtonDblClk   = 0x0203
+	wmRButtonUp       = 0x0205
+	swHide            = 0
+	swShow            = 5
+	swRestore         = 9
+	wsOverlapped      = 0x00000000
+	wsCaption         = 0x00C00000
+	wsSysMenu         = 0x00080000
+	wsMinimizeBox     = 0x00020000
+	swpNoZOrder       = 0x0004
+	swpNoActivate     = 0x0010
+	smtoAbortIfHung   = 0x0002
+	mbOK              = 0x00000000
+	mbYesNo           = 0x00000004
+	mbIconWarning     = 0x00000030
+	mbIconInformation = 0x00000040
+	mbSetForeground   = 0x00010000
+	idYes             = 6
+	nimAdd            = 0x00000000
+	nimModify         = 0x00000001
+	nimDelete         = 0x00000002
+	nifMessage        = 0x00000001
+	nifIcon           = 0x00000002
+	nifTip            = 0x00000004
+	mfString          = 0x00000000
+	mfSeparator       = 0x00000800
+	tpmRightButton    = 0x0002
+	tpmBottomAlign    = 0x0020
+	tpmReturnCmd      = 0x0100
+	idcArrow          = 32512
+	idiApplication    = 32512
+	monitorNearest    = 2
+	monitorPrimary    = 1
+	hkeyCurrentUser   = 0x80000001
+	keyRead           = 0x20019
+	regDword          = 4
 )
 
 type wndClassExW struct {
@@ -159,6 +161,8 @@ type wndClassExW struct {
 
 type point struct{ x, y int32 }
 
+type rect struct{ left, top, right, bottom int32 }
+
 type msg struct {
 	hwnd    uintptr
 	message uint32
@@ -166,11 +170,6 @@ type msg struct {
 	lParam  uintptr
 	time    uint32
 	pt      point
-}
-
-type initCommonControlsExStruct struct {
-	dwSize uint32
-	dwICC  uint32
 }
 
 type notifyIconDataW struct {
@@ -183,6 +182,25 @@ type notifyIconDataW struct {
 	szTip            [128]uint16
 }
 
+type monitorInfo struct {
+	cbSize    uint32
+	rcMonitor rect
+	rcWork    rect
+	dwFlags   uint32
+}
+
+// copyDataStruct 是 WM_COPYDATA 的 COPYDATASTRUCT。
+type copyDataStruct struct {
+	dwData uintptr
+	cbData uint32
+	lpData uintptr
+}
+
+// sysPtr 把 Win32 API 交回来的地址（消息参数、GlobalLock 结果等，不归 Go 管理的内存）转成指针。
+func sysPtr(p uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
+}
+
 func u16(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
 	return p
@@ -193,68 +211,182 @@ func getModuleHandle() uintptr {
 	return h
 }
 
-func initDPIAndControls() {
+// initDPIAware 声明每显示器 DPI 感知（V2），设置窗口在 125% / 150% / 200% 缩放和跨显示器拖动时都保持清晰。
+func initDPIAware() {
 	if procSetProcessDpiAwareCtx.Find() == nil {
 		const perMonitorV2 = ^uintptr(3) // (DPI_AWARENESS_CONTEXT)-4
 		procSetProcessDpiAwareCtx.Call(perMonitorV2)
 	}
-	icc := initCommonControlsExStruct{dwSize: uint32(unsafe.Sizeof(initCommonControlsExStruct{})), dwICC: 0x00004000}
-	procInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
 }
 
-func dpiScale(px int32) int32 {
-	dpi := int32(96)
+func loadAppIcon(hInstance uintptr) uintptr {
+	icon, _, _ := procLoadIconW.Call(hInstance, 1)
+	if icon == 0 {
+		icon, _, _ = procLoadIconW.Call(0, idiApplication)
+	}
+	return icon
+}
+
+func registerWindowMessage(name string) uint32 {
+	id, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(u16(name))))
+	return uint32(id)
+}
+
+func systemDPI() uint32 {
 	if procGetDpiForSystem.Find() == nil {
 		if d, _, _ := procGetDpiForSystem.Call(); d > 0 {
-			dpi = int32(d)
+			return uint32(d)
 		}
 	}
-	return px * dpi / 96
+	return 96
 }
 
-func createUIFont(pt int32, bold bool, mono bool) uintptr {
-	h := -dpiScale(pt * 96 / 72)
-	weight := int32(400)
-	if bold {
-		weight = 700
+func windowDPI(hwnd uintptr) uint32 {
+	if procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(hwnd); d > 0 {
+			return uint32(d)
+		}
 	}
-	face := "Microsoft YaHei UI"
-	if mono {
-		face = "Consolas"
-	}
-	f, _, _ := procCreateFontW.Call(
-		uintptr(h), 0, 0, 0, uintptr(weight),
-		0, 0, 0, 1, 0, 0, 5, 0,
-		uintptr(unsafe.Pointer(u16(face))),
-	)
-	return f
+	return systemDPI()
 }
 
-func getText(hwnd uintptr) string {
-	n, _, _ := procGetWindowTextLengthW.Call(hwnd)
-	if n == 0 {
+func workAreaOf(mon uintptr) rect {
+	mi := monitorInfo{cbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if mon != 0 {
+		if ok, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+			return mi.rcWork
+		}
+	}
+	return rect{0, 0, 1280, 800}
+}
+
+func monitorWorkArea(hwnd uintptr) rect {
+	mon, _, _ := procMonitorFromWindow.Call(hwnd, monitorNearest)
+	return workAreaOf(mon)
+}
+
+func primaryWorkArea() rect {
+	mon, _, _ := procMonitorFromWindow.Call(0, monitorPrimary)
+	return workAreaOf(mon)
+}
+
+func createBrush(r, g, b uint8) uintptr {
+	h, _, _ := procCreateSolidBrush.Call(uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16)
+	return h
+}
+
+// setDarkTitleBar 让标题栏跟随深浅色（DWMWA_USE_IMMERSIVE_DARK_MODE，Win10 20H1 起为 20，更早的 1809–1909 为 19）。
+func setDarkTitleBar(hwnd uintptr, dark bool) {
+	if procDwmSetWindowAttribute.Find() != nil {
+		return
+	}
+	v := int32(0)
+	if dark {
+		v = 1
+	}
+	if r, _, _ := procDwmSetWindowAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&v)), 4); r != 0 {
+		procDwmSetWindowAttribute.Call(hwnd, 19, uintptr(unsafe.Pointer(&v)), 4)
+	}
+}
+
+func regOpen(path string) (uintptr, bool) {
+	var h uintptr
+	r, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(path))), 0, keyRead, uintptr(unsafe.Pointer(&h)))
+	return h, r == 0
+}
+
+// readAppsTheme C6: 读取「应用」深浅色（HKCU\...\Themes\Personalize\AppsUseLightTheme，0 为深色）。
+func readAppsTheme() string {
+	h, ok := regOpen(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`)
+	if !ok {
+		return themeFromAppsUseLightTheme(0, false)
+	}
+	defer procRegCloseKey.Call(h)
+	var typ, val uint32
+	size := uint32(4)
+	r, _, _ := procRegQueryValueExW.Call(h, uintptr(unsafe.Pointer(u16("AppsUseLightTheme"))), 0,
+		uintptr(unsafe.Pointer(&typ)), uintptr(unsafe.Pointer(&val)), uintptr(unsafe.Pointer(&size)))
+	return themeFromAppsUseLightTheme(val, r == 0 && typ == regDword)
+}
+
+// keyboardProfileNames 列出当前用户各语言下已添加的键盘条目名（HKCU\Control Panel\International\User Profile\<语言>）。
+func keyboardProfileNames() []string {
+	root, ok := regOpen(`Control Panel\International\User Profile`)
+	if !ok {
+		return nil
+	}
+	defer procRegCloseKey.Call(root)
+	var names []string
+	buf := make([]uint16, 256)
+	for i := uint32(0); i < 64; i++ {
+		n := uint32(len(buf))
+		if r, _, _ := procRegEnumKeyExW.Call(root, uintptr(i), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n)), 0, 0, 0, 0); r != 0 {
+			break
+		}
+		lang := syscall.UTF16ToString(buf[:n])
+		sub, ok := regOpen(`Control Panel\International\User Profile\` + lang)
+		if !ok {
+			continue
+		}
+		for j := uint32(0); j < 256; j++ {
+			vn := uint32(len(buf))
+			if r, _, _ := procRegEnumValueW.Call(sub, uintptr(j), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&vn)), 0, 0, 0, 0); r != 0 {
+				break
+			}
+			names = append(names, syscall.UTF16ToString(buf[:vn]))
+		}
+		procRegCloseKey.Call(sub)
+	}
+	return names
+}
+
+// sendCopyData 用 WM_COPYDATA 把一段 UTF-8 数据同步发给另一个进程的窗口；对方无响应或超时返回 false。
+// 不用 SMTO_BLOCK：等待期间仍处理对方反向发来的消息，主进程与设置窗口互相发送时不会死锁。
+func sendCopyData(to, from uintptr, kind uintptr, data []byte, timeoutMs uint32) bool {
+	if to == 0 {
+		return false
+	}
+	cds := copyDataStruct{dwData: kind, cbData: uint32(len(data))}
+	if len(data) > 0 {
+		cds.lpData = uintptr(unsafe.Pointer(&data[0]))
+	}
+	var result uintptr
+	r, _, _ := procSendMessageTimeoutW.Call(to, wmCopyData, from, uintptr(unsafe.Pointer(&cds)),
+		smtoAbortIfHung, uintptr(timeoutMs), uintptr(unsafe.Pointer(&result)))
+	return r != 0
+}
+
+// readCopyData 在 WM_COPYDATA 处理中把数据拷出来（lParam 指向的内存只在消息处理期间有效）。
+func readCopyData(lParam uintptr) (uintptr, []byte) {
+	if lParam == 0 {
+		return 0, nil
+	}
+	cds := (*copyDataStruct)(sysPtr(lParam))
+	if cds.cbData == 0 || cds.lpData == 0 {
+		return cds.dwData, nil
+	}
+	src := unsafe.Slice((*byte)(sysPtr(cds.lpData)), cds.cbData)
+	return cds.dwData, append([]byte(nil), src...)
+}
+
+// utf16PtrString 读取以 0 结尾的 UTF-16 字符串（最多 max 个字符）。
+func utf16PtrString(p uintptr, max int) string {
+	if p == 0 {
 		return ""
 	}
-	buf := make([]uint16, n+1)
-	procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), n+1)
-	return syscall.UTF16ToString(buf)
-}
-
-func setText(hwnd uintptr, s string) {
-	procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(u16(s))))
-}
-
-func setCueBanner(hwnd uintptr, hint string) {
-	procSendMessageW.Call(hwnd, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(hint))))
+	var buf []uint16
+	for i := 0; i < max; i++ {
+		c := *(*uint16)(sysPtr(p + uintptr(i)*2))
+		if c == 0 {
+			break
+		}
+		buf = append(buf, c)
+	}
+	return string(utf16.Decode(buf))
 }
 
 func shellOpen(path string) {
 	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(path))), 0, 0, swShow)
-}
-
-func keyDown(vk uint32) bool {
-	r, _, _ := procGetKeyState.Call(uintptr(vk))
-	return (uint16(r) & 0x8000) != 0
 }
 
 // WinClipboard C3: Windows 系统剪贴板读写（CF_UNICODETEXT），支持几千字长文本直接 Ctrl+V 粘贴。
@@ -292,7 +424,7 @@ func (WinClipboard) Read() (string, error) {
 	const maxRunes = 1 << 20
 	var raw []uint16
 	for i := 0; i < maxRunes; i++ {
-		v := *(*uint16)(unsafe.Pointer(ptr + uintptr(i)*2))
+		v := *(*uint16)(sysPtr(ptr + uintptr(i)*2))
 		if v == 0 {
 			break
 		}
@@ -314,7 +446,7 @@ func (WinClipboard) Write(text string) error {
 		procGlobalFree.Call(h)
 		return errors.New("GlobalLock failed")
 	}
-	dst := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(encoded))
+	dst := unsafe.Slice((*uint16)(sysPtr(ptr)), len(encoded))
 	copy(dst, encoded)
 	procGlobalUnlock.Call(h)
 

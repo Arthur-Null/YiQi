@@ -1,66 +1,73 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 
 	"qi/sync/client"
 )
 
-type vkSpec struct {
+type keySpec struct {
 	base    string
 	shifted string
 	label   string
 }
 
-var vkTable = map[uint32]vkSpec{
-	0x30: {"0", "parenright", "0"},
-	0x31: {"1", "exclam", "1"},
-	0x32: {"2", "at", "2"},
-	0x33: {"3", "numbersign", "3"},
-	0x34: {"4", "dollar", "4"},
-	0x35: {"5", "percent", "5"},
-	0x36: {"6", "asciicircum", "6"},
-	0x37: {"7", "ampersand", "7"},
-	0x38: {"8", "asterisk", "8"},
-	0x39: {"9", "parenleft", "9"},
-	0xBA: {"semicolon", "colon", ";"},
-	0xBB: {"equal", "plus", "="},
-	0xBC: {"comma", "less", ","},
-	0xBD: {"minus", "underscore", "-"},
-	0xBE: {"period", "greater", "."},
-	0xBF: {"slash", "question", "/"},
-	0xC0: {"grave", "asciitilde", "`"},
-	0xDB: {"bracketleft", "braceleft", "["},
-	0xDC: {"backslash", "bar", "\\"},
-	0xDD: {"bracketright", "braceright", "]"},
-	0xDE: {"apostrophe", "quotedbl", "'"},
-	0x20: {"space", "", "Space"},
-	0x09: {"Tab", "", "Tab"},
+// symKeys 是数字与标点在 Rime 里的键名（含 Shift 后的替代写法），与 Linux 版 linux/app/hotkey.go 同一张表。
+var symKeys = map[string]keySpec{
+	"0": {"0", "parenright", "0"}, "1": {"1", "exclam", "1"}, "2": {"2", "at", "2"},
+	"3": {"3", "numbersign", "3"}, "4": {"4", "dollar", "4"}, "5": {"5", "percent", "5"},
+	"6": {"6", "asciicircum", "6"}, "7": {"7", "ampersand", "7"}, "8": {"8", "asterisk", "8"},
+	"9":     {"9", "parenleft", "9"},
+	"minus": {"minus", "underscore", "-"}, "equal": {"equal", "plus", "="},
+	"bracketleft": {"bracketleft", "braceleft", "["}, "bracketright": {"bracketright", "braceright", "]"},
+	"backslash": {"backslash", "bar", "\\"}, "semicolon": {"semicolon", "colon", ";"},
+	"apostrophe": {"apostrophe", "quotedbl", "'"}, "comma": {"comma", "less", ","},
+	"period": {"period", "greater", "."}, "slash": {"slash", "question", "/"},
+	"grave": {"grave", "asciitilde", "`"}, "space": {"space", "", "Space"}, "Tab": {"Tab", "", "Tab"},
 }
 
-// HotkeyFromVK C2: 将 Windows 虚拟键码转为 Rime 快捷键写法；必须含 Ctrl 或 Alt（F1–F12 除外）。
-func HotkeyFromVK(vk uint32, ctrl, alt, shift bool) (client.Hotkey, bool) {
-	var spec vkSpec
+// domCodeKeys 把设置页上报的物理键位 KeyboardEvent.code 映射到上表，不受 Shift 与键盘布局影响。
+var domCodeKeys = map[string]string{
+	"Backquote": "grave", "Minus": "minus", "Equal": "equal",
+	"BracketLeft": "bracketleft", "BracketRight": "bracketright", "Backslash": "backslash",
+	"Semicolon": "semicolon", "Quote": "apostrophe", "Comma": "comma", "Period": "period", "Slash": "slash",
+	"Space": "space", "Tab": "Tab",
+}
+
+const (
+	hotkeyRule      = "快捷键需包含 Ctrl 或 Alt（F1–F12 可单独使用）。"
+	hotkeyNoWinKey  = "Windows 会占用 Win 键组合，请改用 Ctrl 或 Alt 组合。"
+	hotkeyUnsupport = "暂不支持这个按键，请换一个组合。"
+)
+
+// HotkeyFromCode C2: 将设置页录制到的 KeyboardEvent.code（KeyA、Digit1、F5、Numpad3、Backquote…）与修饰键转为 Rime 快捷键。
+// 规则与 Linux 版一致：必须含 Ctrl 或 Alt（F1–F24 可单独使用）。Windows 上 Win 键组合大多被系统占用，一律拒绝。
+// 失败时返回给用户看的原因。
+func HotkeyFromCode(code string, ctrl, alt, shift, meta bool) (client.Hotkey, string) {
+	var spec keySpec
 	isF := false
 	switch {
-	case vk >= 0x41 && vk <= 0x5A:
-		ch := string(rune('a' + (vk - 0x41)))
-		spec = vkSpec{base: ch, label: strings.ToUpper(ch)}
-	case vk >= 0x70 && vk <= 0x7B:
-		n := vk - 0x70 + 1
-		f := fmt.Sprintf("F%d", n)
-		spec = vkSpec{base: f, label: f}
-		isF = true
+	case len(code) == 4 && strings.HasPrefix(code, "Key") && code[3] >= 'A' && code[3] <= 'Z':
+		spec = keySpec{base: strings.ToLower(code[3:]), label: code[3:]}
+	case len(code) == 6 && strings.HasPrefix(code, "Digit") && code[5] >= '0' && code[5] <= '9':
+		spec = symKeys[code[5:]]
+	case len(code) == 7 && strings.HasPrefix(code, "Numpad") && code[6] >= '0' && code[6] <= '9':
+		spec = keySpec{base: "KP_" + code[6:], label: "Num " + code[6:]}
+	case isFunctionKey(code):
+		spec, isF = keySpec{base: code, label: code}, true
 	default:
-		var ok bool
-		spec, ok = vkTable[vk]
-		if !ok {
-			return client.Hotkey{}, false
+		if sym, ok := domCodeKeys[code]; ok {
+			spec = symKeys[sym]
 		}
 	}
+	if spec.base == "" {
+		return client.Hotkey{}, hotkeyUnsupport
+	}
+	if meta {
+		return client.Hotkey{}, hotkeyNoWinKey
+	}
 	if !ctrl && !alt && !isF {
-		return client.Hotkey{}, false
+		return client.Hotkey{}, hotkeyRule
 	}
 	var mods, labels []string
 	if ctrl {
@@ -80,8 +87,19 @@ func HotkeyFromVK(vk uint32, ctrl, alt, shift bool) (client.Hotkey, bool) {
 	if shift && spec.shifted != "" {
 		rime = append(rime, strings.Join(append(append([]string{}, mods...), spec.shifted), "+"))
 	}
-	return client.Hotkey{
-		Label: strings.Join(labels, " + "),
-		Rime:  rime,
-	}, true
+	return client.Hotkey{Label: strings.Join(labels, " + "), Rime: rime}, ""
+}
+
+func isFunctionKey(code string) bool {
+	if len(code) < 2 || len(code) > 3 || code[0] != 'F' {
+		return false
+	}
+	n := 0
+	for _, ch := range code[1:] {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n >= 1 && n <= 24
 }

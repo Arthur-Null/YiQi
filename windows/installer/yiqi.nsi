@@ -19,6 +19,27 @@ RequestExecutionLevel admin
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+; ADR-001: 设置窗口由 Microsoft Edge WebView2 运行时（Evergreen）承载。Windows 11 与绝大多数 Windows 10 已自带；
+; 缺失时只提示并引导到微软官方下载页，输入法本体、托盘与剪贴板同步不受影响。
+!define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define WEBVIEW2_URL "https://developer.microsoft.com/microsoft-edge/webview2/"
+
+Function CheckWebView2
+  SetRegView 64
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
+  SetRegView 32
+  StrCmp $0 "" 0 +2
+    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
+  StrCmp $0 "" 0 +2
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
+  StrCmp $0 "0.0.0.0" 0 +2
+    StrCpy $0 ""
+  StrCmp $0 "" 0 done
+    MessageBox MB_YESNO|MB_ICONINFORMATION "一炁输入法已经安装好，可以正常打字和同步剪贴板。$\r$\n$\r$\n打开设置窗口还需要 Microsoft Edge WebView2 运行时，这台电脑上没有找到。是否现在打开微软官方下载页？" IDNO done
+    ExecShell "open" "${WEBVIEW2_URL}"
+  done:
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${IsNativeAMD64}
     MessageBox MB_ICONSTOP "此安装包适用于 AMD64 Windows。"
@@ -49,6 +70,9 @@ Section "一炁输入法" SecMain
   File "../../build/windows/stage/Weasel-LICENSE.txt"
   File "../../build/windows/stage/yiqi-runtime.json"
   File /r "../../build/windows/stage/data"
+  ; 共享设置页：先清掉旧版本的页面文件，避免升级后残留
+  RMDir /r "$INSTDIR\desktop-ui"
+  File /r "../../build/windows/stage/desktop-ui"
   SetRegView 64
   WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
   SetRegView 32
@@ -80,6 +104,7 @@ Section "一炁输入法" SecMain
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "InstallLocation" "$INSTDIR"
   Exec '"$INSTDIR\YiQiServer.exe"'
   Exec '"$INSTDIR\YiQi.exe"'
+  Call CheckWebView2
 SectionEnd
 
 Section "Uninstall"
@@ -98,6 +123,11 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\一炁输入法\一炁输入法.lnk"
   Delete "$SMPROGRAMS\一炁输入法\卸载一炁输入法.lnk"
   RMDir "$SMPROGRAMS\一炁输入法"
+  ; 设置窗口的 WebView2 缓存在当前用户的 %LOCALAPPDATA%\YiQi\WebView2（不含任何同步凭据）
+  SetShellVarContext current
+  RMDir /r "$LOCALAPPDATA\YiQi\WebView2"
+  RMDir "$LOCALAPPDATA\YiQi"
+  SetShellVarContext all
   SetOutPath "$TEMP"
   RMDir /r /REBOOTOK "$INSTDIR"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi"
