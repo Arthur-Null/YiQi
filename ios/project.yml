@@ -4,6 +4,9 @@ options:
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
+packages:
+  YiQiCore:
+    path: ../shared/YiQiCore
 settings:
   base:
     MARKETING_VERSION: "1.4.1"
@@ -32,6 +35,7 @@ targets:
         PRODUCT_NAME: YiQi
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
+      - package: YiQiCore
       - target: YiQiKeyboard
         embed: true
 
@@ -55,6 +59,7 @@ targets:
           - "$(inherited)"
           - "-lc++"
     dependencies:
+      - package: YiQiCore
       - framework: Frameworks/librime-static.xcframework
         embed: false
 
@@ -70,3 +75,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: im.yiqi.input.tests
+    dependencies:
+      - package: YiQiCore

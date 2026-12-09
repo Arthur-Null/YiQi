@@ -20,14 +20,33 @@ import (
 	"qi/sync/protocol"
 )
 
+// ADR-003: Compile the unchanged platform harness against the shared Swift core.
+func macCoreLinkArgs(t *testing.T, root string) []string {
+	t.Helper()
+	args := []string{"build", "--package-path", filepath.Join(root, "shared/YiQiCore"), "-c", "release"}
+	if out, err := exec.Command("swift", args...).CombinedOutput(); err != nil {
+		t.Fatalf("build YiQiCore: %v\n%s", err, out)
+	}
+	path := exec.Command("swift", append(args, "--show-bin-path")...)
+	path.Stderr = os.Stderr
+	out, err := path.Output()
+	if err != nil {
+		t.Fatalf("locate YiQiCore: %v", err)
+	}
+	bin := strings.TrimSpace(string(out))
+	// SwiftPM's Xcode and native build systems use different module locations.
+	return []string{"-I", bin, "-I", filepath.Join(bin, "Modules"), "-L", bin, "-lYiQiCore"}
+}
+
 // C3, C5, C7: Mac 端（Swift）注册同步组、用临时密码让第二台加入，经中转同步网页级长文本；第三方设备按同一协议解密。
 func TestMacClientInterop(t *testing.T) {
 	root, _ := filepath.Abs("../..")
 	bin := filepath.Join(t.TempDir(), "peer")
-	build := exec.Command("swiftc", "-O", "-o", bin,
+	args := append(macCoreLinkArgs(t, root), "-O", "-o", bin,
 		filepath.Join(root, "macos/Sources/Sync.swift"), filepath.Join(root, "macos/Sources/DictSync.swift"),
 		filepath.Join(root, "macos/Sources/Rime.swift"),
 		filepath.Join(root, "tests/macos/main.swift"))
+	build := exec.Command("swiftc", args...)
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		t.Fatal(err)
@@ -129,8 +148,9 @@ func TestMacCleansLegacyCopies(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(root, "tests/macos/install_data.swift"))
 	os.WriteFile(main, b, 0o644)
 	bin := filepath.Join(dir, "t")
-	build := exec.Command("swiftc", "-O", "-o", bin, filepath.Join(root, "macos/Sources/Rime.swift"),
+	args := append(macCoreLinkArgs(t, root), "-O", "-o", bin, filepath.Join(root, "macos/Sources/Rime.swift"),
 		filepath.Join(root, "macos/Sources/Sync.swift"), filepath.Join(root, "macos/Sources/DictSync.swift"), main)
+	build := exec.Command("swiftc", args...)
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		t.Fatal(err)

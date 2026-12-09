@@ -11,7 +11,13 @@ cp -R "$B/inputmethod/YiQiInput.app" "$B/root/Library/Application Support/YiQi/"
 
 APP="$B/root/Applications/YiQi.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -target arm64-apple-macos13 -o "$APP/Contents/MacOS/YiQi" "$ROOT"/macos/Sources/*.swift
+# ADR-003: Link the same extension-safe package used by iOS.
+CORE="$ROOT/shared/YiQiCore"
+swift build --package-path "$CORE" --scratch-path "$B/core" -c release
+CORE_BIN="$(swift build --package-path "$CORE" --scratch-path "$B/core" -c release --show-bin-path)"
+swiftc -O -warnings-as-errors -target arm64-apple-macos13 \
+  -I "$CORE_BIN" -I "$CORE_BIN/Modules" -L "$CORE_BIN" -lYiQiCore \
+  -o "$APP/Contents/MacOS/YiQi" "$ROOT"/macos/Sources/*.swift
 cp "$B/YiQi.icns" "$APP/Contents/Resources/YiQi.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

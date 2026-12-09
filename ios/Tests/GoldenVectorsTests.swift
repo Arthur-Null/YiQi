@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import XCTest
+import YiQiCore
 
 // C3, C5, C7, C9: Go and Swift consume the same committed wire fixtures.
 final class GoldenVectorsTests: XCTestCase {

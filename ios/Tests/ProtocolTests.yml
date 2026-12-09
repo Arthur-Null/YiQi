@@ -3,6 +3,9 @@ name: YiQiProtocol
 options:
   deploymentTarget:
     iOS: "16.0"
+packages:
+  YiQiCore:
+    path: ../../shared/YiQiCore
 targets:
   YiQiProtocolTests:
     type: bundle.unit-test
@@ -21,6 +24,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
         CODE_SIGNING_ALLOWED: NO
+    dependencies:
+      - package: YiQiCore
 schemes:
   YiQiProtocolTests:
     build:
