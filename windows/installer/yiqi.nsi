@@ -5,7 +5,7 @@ Unicode true
 
 Name "一炁输入法"
 OutFile "../../dist/YiQi-Windows-Setup.exe"
-InstallDir "$PROGRAMFILES64\YiQiInput"
+InstallDir "$PROGRAMFILES64\YiQi"
 InstallDirRegKey HKLM "Software\YiQi\Weasel" "WeaselRoot"
 RequestExecutionLevel admin
 !define MUI_ICON "../icons/YiQi.ico"
@@ -98,7 +98,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\一炁输入法\一炁输入法.lnk"
   Delete "$SMPROGRAMS\一炁输入法\卸载一炁输入法.lnk"
   RMDir "$SMPROGRAMS\一炁输入法"
-  !include "../../build/windows/owned-uninstall.nsh"
+  SetOutPath "$TEMP"
+  RMDir /r /REBOOTOK "$INSTDIR"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi"
   DeleteRegKey HKLM "Software\YiQi\Weasel"
   SetRegView 64

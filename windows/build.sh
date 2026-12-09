@@ -37,9 +37,6 @@ python3 "$ROOT/windows/inputmethod/stage.py" "$RUNTIME" "$STAGE"
     go build -ldflags "-H=windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/YiQi.exe" .
 )
 
-# C1/C6: Share the same exact file ownership list with the Windows packaging path.
-python3 "$ROOT/windows/inputmethod/ownership.py" "$STAGE" "$B/owned-uninstall.nsh"
-
 # 4. 使用 NSIS 打包安装程序
 makensis -V2 "$ROOT/windows/installer/yiqi.nsi"
 echo "$ROOT/dist/YiQi-Windows-Setup.exe"

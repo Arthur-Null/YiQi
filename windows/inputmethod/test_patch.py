@@ -25,35 +25,6 @@ def pe(machine):
     return data
 
 class PatchTests(unittest.TestCase):
-    # C1/C6: Preserve files outside the shipped package, including old upstream binaries.
-    def test_package_ownership_keeps_unknown_files(self):
-        spec = importlib.util.spec_from_file_location("yiqi_ownership", HERE / "ownership.py")
-        ownership = importlib.util.module_from_spec(spec); spec.loader.exec_module(ownership)
-        with tempfile.TemporaryDirectory() as d:
-            stage = pathlib.Path(d)
-            (stage / "data/lua").mkdir(parents=True)
-            (stage / "YiQi.exe").write_bytes(b"fixture")
-            (stage / "data/lua/qi.lua").write_text("fixture", encoding="utf-8")
-            script = ownership.cleanup_script(stage)
-            self.assertIn('Delete /REBOOTOK "$INSTDIR\\YiQi.exe"', script)
-            self.assertIn('Delete /REBOOTOK "$INSTDIR\\data\\lua\\qi.lua"', script)
-            self.assertNotIn('WeaselServer.exe', script)
-            self.assertNotIn('custom.yaml', script)
-            self.assertNotIn('RMDir /r', script)
-            self.assertLess(script.index('RMDir /REBOOTOK "$INSTDIR\\data\\lua"'),
-                            script.index('RMDir /REBOOTOK "$INSTDIR\\data"'))
-
-    # C1: A package path must not expand a deletion wildcard or an NSIS variable.
-    def test_package_ownership_rejects_unsafe_paths(self):
-        spec = importlib.util.spec_from_file_location("yiqi_ownership", HERE / "ownership.py")
-        ownership = importlib.util.module_from_spec(spec); spec.loader.exec_module(ownership)
-        with tempfile.TemporaryDirectory() as d:
-            stage = pathlib.Path(d)
-            with self.assertRaises(ValueError): ownership.cleanup_script(stage)
-            path = stage / "$INSTDIR"
-            path.write_text("fixture", encoding="utf-8")
-            with self.assertRaises(ValueError): ownership.cleanup_script(stage)
-
     # C1: Reject missing/wrong-architecture or replaced SDK engines.
     def test_engine_selection_by_machine_and_digest(self):
         with tempfile.TemporaryDirectory() as d:

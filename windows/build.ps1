@@ -56,10 +56,6 @@ go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi
 if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
 Pop-Location
 
-# C1/C6: Uninstall only files shipped by this package, preserving legacy/unknown files.
-python "$Root\windows\inputmethod\ownership.py" $Stage "$BuildDir\owned-uninstall.nsh"
-if ($LASTEXITCODE -ne 0) { throw "Package ownership manifest failed" }
-
 # 4. 使用 NSIS 打包安装程序
 makensis /V2 "$Root\windows\installer\yiqi.nsi"
 if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed" }
