@@ -6,8 +6,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION")"
 B="$ROOT/build/windows"
 STAGE="$B/stage"
-WEASEL_TAG="0.17.4"
-WEASEL_EXE="$ROOT/build/dl/weasel-0.17.4.0-installer.exe"
+RUNTIME="${YIQI_WEASEL_RUNTIME:-$B/yiqi-runtime}"
+python3 "$ROOT/windows/inputmethod/stage.py" "$RUNTIME" "$B/runtime-check"
 
 rm -rf "$STAGE" && mkdir -p "$STAGE/data" "$ROOT/build/dl" "$ROOT/dist"
 
@@ -27,26 +27,8 @@ if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists rime; then
   fi
 fi
 
-# 2. 提取官方小狼毫 0.17.4 运行时（含 rime.dll 与 librime-lua）
-if [ ! -f "$WEASEL_EXE" ]; then
-  curl -fL -o "$WEASEL_EXE" \
-    "https://github.com/rime/weasel/releases/download/$WEASEL_TAG/weasel-0.17.4.0-installer.exe"
-fi
-EX="$B/weasel-bin"
-rm -rf "$EX" && mkdir -p "$EX"
-7z x -aou "-o$EX" "$WEASEL_EXE" >/dev/null
-
-# C1: 保留 x64 服务端/引擎与 32/64 位 TSF DLL，避免同名 x86 覆盖 x64
-for f in WeaselServer.exe WeaselDeployer.exe WeaselSetup.exe rime.dll WinSparkle.dll weasel.dll weaselx64.dll weasel.ime weaselx64.ime; do
-  [ -f "$EX/$f" ] && cp "$EX/$f" "$STAGE/$f"
-done
-SHARED_SRC="$(find "$EX" -type d -name data | head -n 1 || true)"
-if [ -n "$SHARED_SRC" ]; then
-  for f in key_bindings.yaml punctuation.yaml symbols.yaml; do
-    [ -f "$SHARED_SRC/$f" ] && cp "$SHARED_SRC/$f" "$STAGE/data/$f"
-  done
-  [ -d "$SHARED_SRC/opencc" ] && cp -R "$SHARED_SRC/opencc" "$STAGE/data/"
-fi
+# C1, C6: 缺少定制产物直接失败，两个打包入口共用同一校验器。
+python3 "$ROOT/windows/inputmethod/stage.py" "$RUNTIME" "$STAGE"
 
 # 3. 交叉编译 Windows YiQi.exe
 (
@@ -54,6 +36,9 @@ fi
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -ldflags "-H=windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/YiQi.exe" .
 )
+
+# C1/C6: Share the same exact file ownership list with the Windows packaging path.
+python3 "$ROOT/windows/inputmethod/ownership.py" "$STAGE" "$B/owned-uninstall.nsh"
 
 # 4. 使用 NSIS 打包安装程序
 makensis -V2 "$ROOT/windows/installer/yiqi.nsi"

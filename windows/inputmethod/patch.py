@@ -1,148 +1,63 @@
 #!/usr/bin/env python3
-# C1, C2, C6: 在小狼毫（Weasel 0.16.3）源码上做出 Windows 版「一炁输入法」：
-# 改名与独立用户目录、精简托盘菜单（一炁设置 / 切换输入方式 / 检查更新）、候选框右侧「双拼 / 全拼」点击按钮。
+# C1, C2, C6: Apply only to the reviewed Weasel 0.17.4 commit; drift fails closed.
+import hashlib
+import json
 import pathlib
+import re
+import subprocess
 import sys
 
-W = pathlib.Path(sys.argv[1])
+COMMIT = "9cc96e20dc71b80876b12f689bb5863c76c2a7ed"
+SOURCE = pathlib.Path(sys.argv[1]).resolve()
+PATCH = pathlib.Path(__file__).with_name("yiqi.patch")
 
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(SOURCE), *args])
 
-def replace_exact(rel, old, new, count=1):
-    p = W / rel
-    s = p.read_text(encoding="utf-8", errors="replace")
-    if s.count(old) != count:
-        sys.exit(f"patch failed: {rel}: expected {count}x {old[:80]!r}, found {s.count(old)}")
-    p.write_text(s.replace(old, new), encoding="utf-8")
+if git("rev-parse", "HEAD").decode().strip() != COMMIT:
+    sys.exit(f"Expected Weasel 0.17.4 commit {COMMIT}")
+if git("diff", "--name-only") or git("diff", "--cached", "--name-only"):
+    sys.exit("Expected clean Weasel sources; refusing partial or repeated patch")
+git("apply", "--ignore-space-change", "--check", str(PATCH))
 
-
-def replace_if_present(rel, old, new):
-    p = W / rel
-    if not p.exists():
-        return
-    s = p.read_text(encoding="utf-8", errors="replace")
-    if old in s:
-        p.write_text(s.replace(old, new), encoding="utf-8")
-
-
-# C6: 品牌名改为「一炁输入法」，独立注册表路径与独立 TSF CLSID，避免与已有小狼毫冲突
-for rel in [
-    "include/WeaselVersion.h",
-    "include/WeaselCommon.h",
-    "WeaselTSF/Globals.h",
-    "WeaselTSF/Register.cpp",
-    "WeaselServer/WeaselServer.rc",
-    "WeaselServer/WeaselServerApp.cpp",
-    "WeaselServer/WeaselTrayIcon.cpp",
-    "WeaselDeployer/WeaselDeployer.rc",
-    "WeaselSetup/WeaselSetup.rc",
-]:
-    replace_if_present(rel, "小狼毫", "一炁输入法")
-    replace_if_present(rel, "小狼毫輸入法", "一炁输入法")
-    replace_if_present(rel, "小狼毫输入法", "一炁输入法")
-    replace_if_present(rel, "Weasel", "YiQi") if rel.endswith(".rc") else None
-
-# 独立注册表键与默认用户目录（%APPDATA%\YiQi\Rime）
-replace_if_present("include/WeaselUtility.h", L_KEY := 'L"Software\\\\Rime\\\\Weasel"', 'L"Software\\\\YiQi\\\\Weasel"')
-replace_if_present("WeaselIPC/WeaselClientImpl.cpp", 'L"WeaselServer"', 'L"YiQiInputServer"')
-replace_if_present("WeaselServer/WeaselServerApp.cpp", 'L"WeaselServer"', 'L"YiQiInputServer"')
-replace_if_present("RimeWithWeasel/RimeWithWeasel.cpp", '"Weasel"', '"YiQi"')
-
-# C1: 独立 TSF GUID，保证 Windows 语言栏只显示「一炁输入法」且不与小狼毫冲突
-replace_if_present(
-    "WeaselTSF/Globals.cpp",
-    "{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}",
-    "{7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}",
-)
-replace_if_present(
-    "WeaselTSF/Globals.cpp",
-    "{3D02CAB6-2B8E-4781-BA20-1C9267529467}",
-    "{7E2A5C42-8B19-4F3A-9D14-3C7E8A11F902}",
-)
-
-# C2: 候选框右侧「双拼 / 全拼」点击切换辅助文件（与 qi_switch.lua 共用 qi_schema.txt）
-helper_h = W / "WeaselUI/QiSchemeHelper.h"
-helper_h.write_text(
-    r'''#pragma once
-#include <windows.h>
-#include <shlobj.h>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <chrono>
-
-// C2: 读写 %APPDATA%\YiQi\Rime\qi_schema.txt 与 qi_hotkey.txt，并支持唤醒 YiQi.exe 设置窗口。
-inline std::wstring QiAppDataDir() {
-  wchar_t path[MAX_PATH] = {0};
-  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, path))) {
-    return std::wstring(path) + L"\\YiQi";
-  }
-  return L".";
-}
-
-inline std::wstring QiRimeUserDir() {
-  return QiAppDataDir() + L"\\Rime";
-}
-
-inline std::string QiCurrentScheme() {
-  std::ifstream in(QiRimeUserDir() + L"\\qi_schema.txt");
-  std::string id;
-  if (in >> id) {
-    if (id == "rime_frost_double_pinyin_flypy" || id == "rime_frost") return id;
-  }
-  return "rime_frost_double_pinyin_flypy";
-}
-
-inline bool QiIsFlypy() {
-  return QiCurrentScheme() == "rime_frost_double_pinyin_flypy";
-}
-
-inline std::wstring QiToggleSchemeAndWrite() {
-  std::string next = QiIsFlypy() ? "rime_frost" : "rime_frost_double_pinyin_flypy";
-  CreateDirectoryW(QiAppDataDir().c_str(), nullptr);
-  CreateDirectoryW(QiRimeUserDir().c_str(), nullptr);
-  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch())
-                .count();
-  std::ofstream out(QiRimeUserDir() + L"\\qi_schema.txt", std::ios::trunc);
-  if (out) {
-    out << next << " panel-" << ms << "\n";
-  }
-  return next == "rime_frost_double_pinyin_flypy" ? L"rime_frost_double_pinyin_flypy" : L"rime_frost";
-}
-
-inline std::wstring QiHotkeyLabel() {
-  std::ifstream in(QiRimeUserDir() + L"\\qi_hotkey.txt");
-  std::string line;
-  if (std::getline(in, line) && !line.empty()) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, line.c_str(), -1, nullptr, 0);
-    if (n > 1) {
-      std::wstring w(n - 1, L'\0');
-      MultiByteToWideChar(CP_UTF8, 0, line.c_str(), -1, &w[0], n);
-      return w;
-    }
-  }
-  return L"Ctrl + Shift + 1";
-}
-
-inline void QiOpenSettingsApp() {
-  if (HWND existing = FindWindowW(L"YiQiSettingsWindow", nullptr)) {
-    PostMessageW(existing, WM_APP + 3, 0, 0);
-    return;
-  }
-  wchar_t exe[MAX_PATH] = {0};
-  GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  std::wstring dir(exe);
-  auto pos = dir.find_last_of(L"\\/");
-  if (pos != std::wstring::npos) dir = dir.substr(0, pos);
-  std::wstring app = dir + L"\\YiQi.exe";
-  ShellExecuteW(nullptr, L"open", app.c_str(), L"--settings", dir.c_str(), SW_SHOWNORMAL);
-}
-''',
-    encoding="utf-8",
-)
-
-# C2: 禁用 Weasel 自带 WinSparkle 检查更新，交由一炁设置程序统一在线更新
-replace_if_present("WeaselServer/WeaselServerApp.cpp", "win_sparkle_init();", "// YiQi handles online updates")
-replace_if_present("WeaselServer/WeaselServerApp.cpp", "win_sparkle_check_update_with_ui();", "QiOpenSettingsApp();")
-
-print("Patched Weasel source for YiQi successfully:", W)
+# C6: Upstream resources are UTF-16. Validate their complete original contents
+# against the fixed commit before changing visible brands, preserving encoding.
+resources = []
+for rel in ["WeaselServer/WeaselServer.rc", "WeaselDeployer/WeaselDeployer.rc",
+            "WeaselSetup/WeaselSetup.rc", "WeaselTSF/WeaselTSF.rc", "WeaselIME/WeaselIME.rc"]:
+    path = SOURCE / rel
+    original = git("show", f"{COMMIT}:{rel}")
+    if hashlib.sha256(path.read_bytes()).digest() != hashlib.sha256(original).digest():
+        sys.exit(f"Resource drift: {rel}")
+    text = original.decode("utf-16")
+    if "小狼毫" not in text:
+        sys.exit(f"Missing brand anchor: {rel}")
+    for old in ["小狼毫輸入法", "小狼毫输入法", "小狼毫", "狼毫"]:
+        text = text.replace(old, "一炁输入法")
+    # C6: Version strings and dialogs use YiQi; identifiers and resource paths stay upstream.
+    text = "\n".join(
+        line if " ICON " in line or line.lstrip().startswith("#include") else
+        re.sub(r'"(?:\\.|[^"\\])*"', lambda m: m.group().replace("Weasel", "YiQi"), line)
+        for line in text.split("\n")
+    )
+    resources.append((path, text.encode("utf-16")))
+tokens = json.loads(PATCH.parents[2].joinpath("design/tokens.json").read_text(encoding="utf-8"))
+header = "#pragma once\n// C6: Generated from design/tokens.json.\nnamespace yiqi {\n"
+for name, color in {
+    "AccentLight": tokens["brand"]["accentLight"], "AccentDark": tokens["brand"]["accentDark"],
+    "BorderLight": tokens["desktopCandidate"]["light"]["border"],
+    "BorderDark": tokens["desktopCandidate"]["dark"]["border"],
+}.items():
+    header += f"inline constexpr unsigned {name} = 0x{color.lstrip('#')};\n"
+header += f"inline constexpr int ControlRadius = {int(tokens['settingsApp']['controlRadius'])};\n}}\n"
+git("apply", "--ignore-space-change", str(PATCH))
+(SOURCE / "include/QiDesignTokens.h").write_text(header, encoding="utf-8")
+for name in ["QiSchemeSwitch.h"]:
+    (SOURCE / "include" / name).write_bytes(PATCH.with_name(name).read_bytes())
+# C6: Use the existing YiQi product icon for the installed IME and setup program.
+icon = PATCH.parents[1] / "icons/YiQi.ico"
+for destination in [SOURCE / "resource/weasel.ico", SOURCE / "WeaselSetup/WeaselSetup.ico"]:
+    destination.write_bytes(icon.read_bytes())
+for path, data in resources:
+    path.write_bytes(data)
+print(f"Applied YiQi C1/C2/C6 patch to Weasel {COMMIT}")

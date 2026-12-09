@@ -1,75 +1,106 @@
-; C1, C6: 一炁输入法 Windows 安装程序（NSIS）
+; C1, C6: 一炁输入法 Windows 安装程序（AMD64 + x86/x64 TSF）
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 
 Name "一炁输入法"
 OutFile "../../dist/YiQi-Windows-Setup.exe"
-InstallDir "$PROGRAMFILES64\YiQi"
+InstallDir "$PROGRAMFILES64\YiQiInput"
+InstallDirRegKey HKLM "Software\YiQi\Weasel" "WeaselRoot"
 RequestExecutionLevel admin
-
 !define MUI_ICON "../icons/YiQi.ico"
 !define MUI_UNICON "../icons/YiQi.ico"
 !define MUI_ABORTWARNING
-
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
-
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-Section "一炁输入法" SecMain
-  ; 升级前先结束旧进程，保留用户 %APPDATA%\YiQi 中的同步凭据与 *.custom.yaml
-  nsExec::ExecToLog 'taskkill /F /IM YiQi.exe'
-  nsExec::ExecToLog 'taskkill /F /IM WeaselServer.exe'
-  nsExec::ExecToLog 'taskkill /F /IM YiQiServer.exe'
-  Sleep 400
+Function .onInit
+  ${IfNot} ${IsNativeAMD64}
+    MessageBox MB_ICONSTOP "此安装包适用于 AMD64 Windows。"
+    Abort
+  ${EndIf}
+  SetShellVarContext all
+FunctionEnd
+Function un.onInit
+  ${IfNot} ${IsNativeAMD64}
+    Abort "此卸载程序适用于 AMD64 Windows。"
+  ${EndIf}
+  SetShellVarContext all
+FunctionEnd
 
+Section "一炁输入法" SecMain
+  ; Only the independent YiQi processes are stopped; upstream Weasel stays untouched.
+  nsExec::ExecToLog 'taskkill /F /IM YiQiDeployer.exe'
+  nsExec::ExecToLog 'taskkill /F /IM YiQi.exe'
+  nsExec::ExecToLog 'taskkill /F /IM YiQiServer.exe'
+  Sleep 300
   SetOutPath "$INSTDIR"
   File "../../build/windows/stage/YiQi.exe"
-  File /nonfatal "../../build/windows/stage/*.exe"
-  File /nonfatal "../../build/windows/stage/*.dll"
-  File /nonfatal "../../build/windows/stage/*.ime"
-  File /nonfatal /r "../../build/windows/stage/data"
-
-  ; C1: 指定安装根目录与用户词库目录，使输入法与一炁设置共享 qi_schema.txt 与 qi_hotkey.txt
-  WriteRegStr HKLM "Software\Rime\Weasel" "WeaselRoot" "$INSTDIR"
-  WriteRegStr HKCU "Software\Rime\Weasel" "RimeUserDir" "$APPDATA\YiQi\Rime"
+  File "../../build/windows/stage/YiQiServer.exe"
+  File "../../build/windows/stage/YiQiSetup.exe"
+  File "../../build/windows/stage/YiQiDeployer.exe"
+  File "../../build/windows/stage/*.dll"
+  File "../../build/windows/stage/*.ime"
+  File "../../build/windows/stage/Weasel-LICENSE.txt"
+  File "../../build/windows/stage/yiqi-runtime.json"
+  File /r "../../build/windows/stage/data"
+  SetRegView 64
+  WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
+  SetRegView 32
+  WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
+  WriteRegStr HKCU "Software\YiQi\Weasel" "RimeUserDir" "$APPDATA\YiQi\Rime"
   CreateDirectory "$APPDATA\YiQi\Rime"
 
-  ; C1: 注册 Windows TSF 输入法并部署雾凇词库
-  IfFileExists "$INSTDIR\WeaselSetup.exe" 0 +2
-    nsExec::ExecToLog '"$INSTDIR\WeaselSetup.exe" /i'
-  IfFileExists "$INSTDIR\WeaselDeployer.exe" 0 +2
-    nsExec::ExecToLog '"$INSTDIR\WeaselDeployer.exe" /deploy'
+  nsExec::ExecToLog '"$INSTDIR\YiQiSetup.exe" /i'
+  Pop $0
+  StrCmp $0 "0" +3
+    MessageBox MB_ICONSTOP "一炁输入法注册失败（$0）。"
+    Abort "输入法注册失败"
+  nsExec::ExecToLog '"$INSTDIR\YiQiDeployer.exe" /deploy'
+  Pop $0
+  StrCmp $0 "0" +3
+    MessageBox MB_ICONSTOP "一炁输入法部署失败（$0）。"
+    Abort "输入法部署失败"
 
-  ; 创建开始菜单快捷方式与卸载信息
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "YiQiInputServer" '"$INSTDIR\YiQiServer.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "YiQi" '"$INSTDIR\YiQi.exe"'
   CreateDirectory "$SMPROGRAMS\一炁输入法"
   CreateShortcut "$SMPROGRAMS\一炁输入法\一炁输入法.lnk" "$INSTDIR\YiQi.exe"
   CreateShortcut "$SMPROGRAMS\一炁输入法\卸载一炁输入法.lnk" "$INSTDIR\Uninstall.exe"
-
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "DisplayName" "一炁输入法"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "DisplayIcon" "$INSTDIR\YiQi.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "Publisher" "YiQi"
-
-  ; 启动一炁输入法设置与后台剪贴板同步
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "InstallLocation" "$INSTDIR"
+  Exec '"$INSTDIR\YiQiServer.exe"'
   Exec '"$INSTDIR\YiQi.exe"'
 SectionEnd
 
 Section "Uninstall"
+  nsExec::ExecToLog 'taskkill /F /IM YiQiServer.exe'
+  nsExec::ExecToLog 'taskkill /F /IM YiQiDeployer.exe'
   nsExec::ExecToLog 'taskkill /F /IM YiQi.exe'
-  nsExec::ExecToLog 'taskkill /F /IM WeaselServer.exe'
   Sleep 300
-  IfFileExists "$INSTDIR\WeaselSetup.exe" 0 +2
-    nsExec::ExecToLog '"$INSTDIR\WeaselSetup.exe" /u'
+  nsExec::ExecToLog '"$INSTDIR\YiQiSetup.exe" /u'
+  Pop $0
+  StrCmp $0 "0" +3
+    MessageBox MB_ICONSTOP "一炁输入法注销失败（$0），请关闭使用输入法的程序后重试。"
+    Abort "输入法注销失败"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "YiQiInputServer"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "YiQi"
-  RMDir /r "$SMPROGRAMS\一炁输入法"
-  RMDir /r "$INSTDIR"
+  DeleteRegKey HKCU "Software\YiQi\Weasel"
+  Delete "$SMPROGRAMS\一炁输入法\一炁输入法.lnk"
+  Delete "$SMPROGRAMS\一炁输入法\卸载一炁输入法.lnk"
+  RMDir "$SMPROGRAMS\一炁输入法"
+  !include "../../build/windows/owned-uninstall.nsh"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi"
+  DeleteRegKey HKLM "Software\YiQi\Weasel"
+  SetRegView 64
+  DeleteRegKey HKLM "Software\YiQi\Weasel"
 SectionEnd

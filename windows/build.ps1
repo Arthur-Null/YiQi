@@ -5,9 +5,10 @@ $Root = (Resolve-Path "$PSScriptRoot\..").Path
 $Version = (Get-Content "$Root\VERSION" -Raw).Trim()
 $BuildDir = "$Root\build\windows"
 $Stage = "$BuildDir\stage"
-$WeaselVersion = "0.17.4"
-$WeaselTag = "0.17.4"
-$WeaselZip = "$Root\build\dl\weasel-$WeaselVersion.0-installer.exe"
+$Runtime = if ($env:YIQI_WEASEL_RUNTIME) { $env:YIQI_WEASEL_RUNTIME } else { "$BuildDir\yiqi-runtime" }
+python "$Root\windows\inputmethod\stage.py" $Runtime "$BuildDir\runtime-check"
+if ($LASTEXITCODE -ne 0) { throw "Custom YiQi runtime is required" }
+if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 
 New-Item -ItemType Directory -Force -Path "$BuildDir", "$Stage\data", "$Root\build\dl", "$Root\dist" | Out-Null
 
@@ -41,27 +42,9 @@ foreach ($pair in @("default:default", "rime_frost.schema:rime_frost", "rime_fro
     Add-Content -Path $target -Value "`n__patch:`n  - qi_patch:/$($parts[1])`n  - $($parts[1]).custom:/patch?`n" -Encoding UTF8
 }
 
-# 2. 提取官方小狼毫 0.16.3 运行时（含 librime.dll 与 librime-lua 插件）
-if (-not (Test-Path $WeaselZip)) {
-    Invoke-WebRequest -Uri "https://github.com/rime/weasel/releases/download/$WeaselTag/weasel-$WeaselVersion.0-installer.exe" -OutFile $WeaselZip
-}
-$ExtractDir = "$BuildDir\weasel-bin"
-if (Test-Path $ExtractDir) { Remove-Item -Recurse -Force $ExtractDir }
-New-Item -ItemType Directory -Force -Path $ExtractDir | Out-Null
-7z x -aou "-o$ExtractDir" $WeaselZip | Out-Null
-
-foreach ($f in @("WeaselServer.exe", "WeaselDeployer.exe", "WeaselSetup.exe", "rime.dll", "WinSparkle.dll", "weasel.dll", "weaselx64.dll", "weasel.ime", "weaselx64.ime")) {
-    if (Test-Path "$ExtractDir\$f") { Copy-Item -Force "$ExtractDir\$f" "$Stage\$f" }
-}
-$SharedSrc = Get-ChildItem -Path $ExtractDir -Directory -Filter "data" -Recurse | Select-Object -First 1
-if ($SharedSrc) {
-    foreach ($f in @("key_bindings.yaml", "punctuation.yaml", "symbols.yaml")) {
-        if (Test-Path "$($SharedSrc.FullName)\$f") { Copy-Item -Force "$($SharedSrc.FullName)\$f" "$Stage\data\$f" }
-    }
-    if (Test-Path "$($SharedSrc.FullName)\opencc") {
-        Copy-Item -Recurse -Force "$($SharedSrc.FullName)\opencc" "$Stage\data\opencc"
-    }
-}
+# C1, C6: 只消费通过校验的定制输入法，不回退官方程序。
+python "$Root\windows\inputmethod\stage.py" $Runtime $Stage
+if ($LASTEXITCODE -ne 0) { throw "Custom YiQi runtime validation failed" }
 Copy-Item -Recurse -Force "$RimeOut\*" "$Stage\data\"
 
 # 3. 编译 Go 版一炁设置与剪贴板同步伴侣（YiQi.exe）
@@ -70,8 +53,14 @@ $env:GOOS = "windows"
 $env:GOARCH = "amd64"
 $env:CGO_ENABLED = "0"
 go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi.exe" .
+if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
 Pop-Location
+
+# C1/C6: Uninstall only files shipped by this package, preserving legacy/unknown files.
+python "$Root\windows\inputmethod\ownership.py" $Stage "$BuildDir\owned-uninstall.nsh"
+if ($LASTEXITCODE -ne 0) { throw "Package ownership manifest failed" }
 
 # 4. 使用 NSIS 打包安装程序
 makensis /V2 "$Root\windows\installer\yiqi.nsi"
+if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed" }
 Write-Host "Built: $Root\dist\YiQi-Windows-Setup.exe"

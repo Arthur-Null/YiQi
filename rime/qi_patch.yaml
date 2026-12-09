@@ -43,7 +43,7 @@ squirrel:
     candidate_text_color: 0x333333
     label_color: 0x999999
     comment_text_color: 0x999999
-    hilited_candidate_back_color: 0x7FB152
+    hilited_candidate_back_color: 0x6DB32F
     hilited_candidate_text_color: 0xFFFFFF
     hilited_candidate_label_color: 0xFFFFFF
     hilited_comment_text_color: 0xEEEEEE
@@ -70,7 +70,7 @@ squirrel:
     candidate_text_color: 0xE5E5E5
     label_color: 0x938E8E
     comment_text_color: 0x938E8E
-    hilited_candidate_back_color: 0x7FB152
+    hilited_candidate_back_color: 0x66AA2B
     hilited_candidate_text_color: 0xFFFFFF
     hilited_candidate_label_color: 0xFFFFFF
     hilited_comment_text_color: 0xEEEEEE
@@ -79,7 +79,7 @@ squirrel:
 weasel:
   style/horizontal: true
   style/inline_preedit: true
-  style/display_tray_icon: true
+  style/display_tray_icon: false
   style/color_scheme: yiqi_light
   style/color_scheme_dark: yiqi_dark
   style/font_face: "Microsoft YaHei UI"
@@ -106,7 +106,7 @@ weasel:
     candidate_text_color: 0x333333
     label_color: 0x999999
     comment_text_color: 0x999999
-    hilited_candidate_back_color: 0x7FB152
+    hilited_candidate_back_color: 0x6DB32F
     hilited_candidate_text_color: 0xFFFFFF
     hilited_candidate_label_color: 0xFFFFFF
     hilited_comment_text_color: 0xEEEEEE
@@ -120,7 +120,7 @@ weasel:
     candidate_text_color: 0xE5E5E5
     label_color: 0x938E8E
     comment_text_color: 0x938E8E
-    hilited_candidate_back_color: 0x7FB152
+    hilited_candidate_back_color: 0x66AA2B
     hilited_candidate_text_color: 0xFFFFFF
     hilited_candidate_label_color: 0xFFFFFF
     hilited_comment_text_color: 0xEEEEEE

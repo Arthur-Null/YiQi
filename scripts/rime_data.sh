@@ -28,5 +28,6 @@ rsync -a "$ROOT/rime/" "$OUT/"
 for f in default:default rime_frost.schema:rime_frost rime_frost_double_pinyin_flypy.schema:rime_frost_double_pinyin_flypy squirrel:squirrel weasel:weasel; do
   printf '\n__patch:\n  - qi_patch:/%s\n  - %s.custom:/patch?\n' "${f#*:}" "${f#*:}" >> "$OUT/${f%%:*}.yaml"
 done
-(cd "$OUT" && find . -type f ! -name qi_data_version.txt | LC_ALL=C sort | xargs shasum | shasum | cut -c1-16) > "$OUT/qi_data_version.txt"
+SHA_CMD="$(command -v shasum || command -v sha1sum)"
+(cd "$OUT" && find . -type f ! -name qi_data_version.txt | LC_ALL=C sort | xargs "$SHA_CMD" | "$SHA_CMD" | cut -c1-16) > "$OUT/qi_data_version.txt"
 echo "$OUT"

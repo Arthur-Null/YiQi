@@ -1,0 +1,1281 @@
+diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
+index 3f4e59d..5f90c9f 100644
+--- a/RimeWithWeasel/RimeWithWeasel.cpp
++++ b/RimeWithWeasel/RimeWithWeasel.cpp
+@@ -1,6 +1,8 @@
+ ﻿#include "stdafx.h"
+ #include <logging.h>
+ #include <RimeWithWeasel.h>
++#include <fstream>
++#include <QiSchemeSwitch.h>
+ #include <StringAlgorithm.hpp>
+ #include <WeaselConstants.h>
+ #include <WeaselUtility.h>
+@@ -358,7 +360,32 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
+              << ", index = " << index;
+   if (m_disabled)
+     return;
+-  rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
++  const auto session = to_session_id(ipc_id);
++  // C2: Same 32-bit sentinel on x86/x64; never forwarded as a candidate index.
++  if (index == 0x7ffffffe) {
++    const bool switched = QiSwitchSchema(rime_api, session, [&](const std::string& next) {
++      const auto path = WeaselUserDataPath() / L"qi_schema.txt";
++      const auto temp = WeaselUserDataPath() / L"qi_schema.panel.tmp";
++      std::ofstream out(temp, std::ios::trunc);
++      if (!out) return false;
++      out << next << " panel-" << GetTickCount64() << "\n";
++      out.close();
++      if (!out) { DeleteFileW(temp.c_str()); return false; }
++      if (!MoveFileExW(temp.c_str(), path.c_str(),
++                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
++        DeleteFileW(temp.c_str());
++        return false;
++      }
++      return true;
++    });
++    if (!switched) LOG(ERROR) << "YiQi scheme switch failed; composition restored when possible";
++    char schema[128] = {};
++    if (rime_api->get_current_schema(session, schema, sizeof(schema)))
++      _LoadSchemaSpecificSettings(ipc_id, schema);
++    _UpdateUI(ipc_id);
++    return;
++  }
++  rime_api->select_candidate_on_current_page(session, index);
+ }
+ 
+ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
+@@ -555,7 +582,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
+ }
+ 
+ bool RimeWithWeaselHandler::_IsDeployerRunning() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
+   bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
+   if (hMutex) {
+     CloseHandle(hMutex);
+diff --git a/RimeWithWeasel/WeaselUtility.cpp b/RimeWithWeasel/WeaselUtility.cpp
+index 9a07343..3619534 100644
+--- a/RimeWithWeasel/WeaselUtility.cpp
++++ b/RimeWithWeasel/WeaselUtility.cpp
+@@ -5,7 +5,7 @@
+ 
+ fs::path WeaselUserDataPath() {
+   WCHAR _path[MAX_PATH] = {0};
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\YiQi\\Weasel";
+   HKEY hKey;
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+   if (ret == ERROR_SUCCESS) {
+@@ -20,7 +20,7 @@ fs::path WeaselUserDataPath() {
+     }
+   }
+   // default location
+-  ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
++  ExpandEnvironmentStringsW(L"%AppData%\\YiQi\\Rime", _path, _countof(_path));
+   return fs::path(_path);
+ }
+ 
+diff --git a/WeaselDeployer/Configurator.cpp b/WeaselDeployer/Configurator.cpp
+index 1502322..3b571b2 100644
+--- a/WeaselDeployer/Configurator.cpp
++++ b/WeaselDeployer/Configurator.cpp
+@@ -114,9 +114,9 @@ int Configurator::Run(bool installing) {
+ }
+ 
+ int Configurator::UpdateWorkspace(bool report_errors) {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating YiQiDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+@@ -125,7 +125,7 @@ int Configurator::UpdateWorkspace(bool report_errors) {
+     if (report_errors) {
+       // MessageBox(NULL,
+       // L"正在執行另一項部署任務，方纔所做的修改將在輸入法再次啓動後生效。",
+-      // L"【小狼毫】", MB_OK | MB_ICONINFORMATION);
++      // L"【一炁输入法】", MB_OK | MB_ICONINFORMATION);
+       MSG_BY_IDS(IDS_STR_DEPLOYING_RESTARTREQ, IDS_STR_WEASEL,
+                  MB_OK | MB_ICONINFORMATION);
+     }
+@@ -138,13 +138,9 @@ int Configurator::UpdateWorkspace(bool report_errors) {
+     client.StartMaintenance();
+   }
+ 
+-  {
+-    RimeApi* rime = rime_get_api();
+-    // initialize default config, preset schemas
+-    rime->deploy();
+-    // initialize weasel config
+-    rime->deploy_config_file("weasel.yaml", "config_version");
+-  }
++  RimeApi* rime = rime_get_api();
++  const bool workspace_ok = rime->deploy() != False;
++  const bool config_ok = rime->deploy_config_file("weasel.yaml", "config_version") != False;
+ 
+   CloseHandle(hMutex);  // should be closed before resuming service.
+ 
+@@ -152,19 +148,20 @@ int Configurator::UpdateWorkspace(bool report_errors) {
+     LOG(INFO) << "Resuming service.";
+     client.EndMaintenance();
+   }
+-  return 0;
++  // C1: Restore maintenance state before propagating either deployment failure.
++  return workspace_ok && config_ok ? 0 : 1;
+ }
+ 
+ int Configurator::DictManagement() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating YiQiDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+     LOG(WARNING) << "another deployer process is running; aborting operation.";
+     CloseHandle(hMutex);
+-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
++    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【一炁输入法】",
+     // MB_OK | MB_ICONINFORMATION);
+     MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
+                MB_OK | MB_ICONINFORMATION);
+@@ -196,15 +193,15 @@ int Configurator::DictManagement() {
+ }
+ 
+ int Configurator::SyncUserData() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating YiQiDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+     LOG(WARNING) << "another deployer process is running; aborting operation.";
+     CloseHandle(hMutex);
+-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
++    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【一炁输入法】",
+     // MB_OK | MB_ICONINFORMATION);
+     MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
+                MB_OK | MB_ICONINFORMATION);
+diff --git a/WeaselDeployer/SwitcherSettingsDialog.cpp b/WeaselDeployer/SwitcherSettingsDialog.cpp
+index 587cbc7..b43b07a 100644
+--- a/WeaselDeployer/SwitcherSettingsDialog.cpp
++++ b/WeaselDeployer/SwitcherSettingsDialog.cpp
+@@ -114,9 +114,9 @@ LRESULT SwitcherSettingsDialog::OnGetSchemata(WORD, WORD, HWND hWndCtl, BOOL&) {
+   HKEY hKey;
+   std::wstring hPath;
+   if (is_wow64())
+-    hPath = _T("Software\\WOW6432Node\\Rime\\Weasel");
++    hPath = _T("Software\\WOW6432Node\\YiQi\\Weasel");
+   else
+-    hPath = _T("Software\\Rime\\Weasel");
++    hPath = _T("Software\\YiQi\\Weasel");
+   LSTATUS ret = RegOpenKey(HKEY_LOCAL_MACHINE, hPath.c_str(), &hKey);
+   if (ret == ERROR_SUCCESS) {
+     WCHAR value[MAX_PATH];
+@@ -169,7 +169,7 @@ LRESULT SwitcherSettingsDialog::OnOK(WORD, WORD code, HWND, BOOL&) {
+       }
+     }
+     if (count == 0) {
+-      // MessageBox(_T("至少要選用一項吧。"), _T("小狼毫不是這般用法"), MB_OK |
++      // MessageBox(_T("至少要選用一項吧。"), _T("一炁输入法不是這般用法"), MB_OK |
+       // MB_ICONEXCLAMATION);
+       MSG_BY_IDS(IDS_STR_ERR_AT_LEAST_ONE_SEL, IDS_STR_NOT_REGULAR,
+                  MB_OK | MB_ICONEXCLAMATION);
+diff --git a/WeaselDeployer/WeaselDeployer.cpp b/WeaselDeployer/WeaselDeployer.cpp
+index a578014..554e1ed 100644
+--- a/WeaselDeployer/WeaselDeployer.cpp
++++ b/WeaselDeployer/WeaselDeployer.cpp
+@@ -40,7 +40,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
+   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+ 
+   int ret = 0;
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerExclusiveMutex");
+   if (!hMutex) {
+     ret = 1;
+   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+@@ -66,16 +66,16 @@ static int Run(LPTSTR lpCmdLine) {
+     WCHAR msg[1024] = {0};
+     if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
+                    sizeof(msg) / sizeof(TCHAR))) {
+-      MessageBox(NULL, msg, L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
++      MessageBox(NULL, msg, L"一炁输入法", MB_ICONINFORMATION | MB_OK);
+     } else {
+       MessageBox(NULL,
+-                 L"Usage: WeaselDeployer.exe [options]\n"
++                 L"Usage: YiQiDeployer.exe [options]\n"
+                  L"/? or /help		- Show this help message\n"
+                  L"/deploy		- Update Workspace\n"
+                  L"/dict		- Manage dictionary\n"
+                  L"/sync		- Sync user data\n"
+-                 L"/install		- Install Weasel (Initial deployment)",
+-                 L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
++                 L"/install		- Install 一炁输入法 (Initial deployment)",
++                 L"一炁输入法", MB_ICONINFORMATION | MB_OK);
+     }
+     return 0;
+   }
+diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
+index 11225c4..ff5cecd 100644
+--- a/WeaselIPCServer/WeaselServerImpl.cpp
++++ b/WeaselIPCServer/WeaselServerImpl.cpp
+@@ -140,14 +140,13 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
+ }
+ 
+ int ServerImpl::Start() {
+-  std::wstring instanceName = L"(WEASEL)Furandōru-Sukāretto-";
+-  instanceName += getUsername();
++  const std::wstring instanceName = (L"Local\\YiQi.Server." + getUsername());
+   HANDLE hMutexOneInstance = ::CreateMutex(NULL, FALSE, instanceName.c_str());
+-  bool areYouOK = (::GetLastError() == ERROR_ALREADY_EXISTS ||
+-                   ::GetLastError() == ERROR_ACCESS_DENIED);
+-
+-  if (areYouOK) {
+-    return 0;  // assure single instance
++  const DWORD mutexError = GetLastError();
++  if (!hMutexOneInstance) return 0;
++  if (mutexError == ERROR_ALREADY_EXISTS) {
++    CloseHandle(hMutexOneInstance);
++    return -1;  // already starting/running: successful idempotent startup
+   }
+ 
+   HWND hwnd = Create(NULL);
+diff --git a/WeaselServer/WeaselServer.cpp b/WeaselServer/WeaselServer.cpp
+index b4cf8b2..dcd2c58 100644
+--- a/WeaselServer/WeaselServer.cpp
++++ b/WeaselServer/WeaselServer.cpp
+@@ -1,4 +1,4 @@
+-﻿// WeaselServer.cpp : main source file for WeaselServer.exe
++﻿// WeaselServer.cpp : main source file for YiQiServer.exe
+ //
+ //	WTL MessageLoop 封装了消息循环. 实现了 getmessage/dispatchmessage....
+ 
+@@ -9,7 +9,6 @@
+ #include <WeaselUI.h>
+ #include <RimeWithWeasel.h>
+ #include <WeaselUtility.h>
+-#include <winsparkle.h>
+ #include <functional>
+ #include <ShellScalingApi.h>
+ #include <WinUser.h>
+@@ -86,11 +85,13 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
+ 
+   // command line option /q stops the running server
+   bool quit = !wcscmp(L"/q", lpstrCmdLine) || !wcscmp(L"/quit", lpstrCmdLine);
+-  // restart if already running
++  // C2: Run/TSF startup is idempotent. Only an explicit restart may stop input.
++  const bool restart = !wcscmp(L"/restart", lpstrCmdLine);
+   {
+     weasel::Client client;
+     if (client.Connect())  // try to connect to running server
+     {
++      if (!quit && !restart) return 0;
+       client.ShutdownServer();
+       if (quit)
+         return 0;
+@@ -100,21 +101,35 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
+         retry++;
+         Sleep(50);
+       }
+-      if (retry >= 10)
+-        return 0;
++      if (retry >= 10) return 1;
+     } else if (quit)
+       return 0;
+   }
++  if (restart) {
++    // The pipe may close before the old engine has flushed and released its lock.
++    const auto instance = (L"Local\\YiQi.Server." + getUsername());
++    const auto until = GetTickCount64() + 5000;
++    for (;;) {
++      HANDLE old = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str());
++      const DWORD error = GetLastError();
++      if (!old) {
++        if (error == ERROR_ACCESS_DENIED) return 1;
++        break;
++      }
++      CloseHandle(old);
++      if (GetTickCount64() >= until) return 1;
++      Sleep(25);
++    }
++  }
+ 
+   bool check_updates = !wcscmp(L"/update", lpstrCmdLine);
+   if (check_updates) {
+     WeaselServerApp::check_update();
+   }
+ 
+-  CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+-
+   int nRet = 0;
+   try {
++    CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+     WeaselServerApp app;
+     RegisterApplicationRestart(NULL, 0);
+     nRet = app.Run();
+diff --git a/WeaselServer/WeaselServerApp.cpp b/WeaselServer/WeaselServerApp.cpp
+index e09c4c5..3edae60 100644
+--- a/WeaselServer/WeaselServerApp.cpp
++++ b/WeaselServer/WeaselServerApp.cpp
+@@ -13,34 +13,23 @@ WeaselServerApp::WeaselServerApp()
+ WeaselServerApp::~WeaselServerApp() {}
+ 
+ int WeaselServerApp::Run() {
+-  if (!m_server.Start())
+-    return -1;
++  const int startup = m_server.Start();
++  if (startup == -1) return 0;  // another startup won; retain its composition
++  if (!startup) return -1;
+ 
+-  // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
+-  win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
+-  if (GetThreadUILanguage() ==
+-      MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
+-    win_sparkle_set_lang("zh-TW");
+-  else if (GetThreadUILanguage() ==
+-           MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
+-    win_sparkle_set_lang("zh-CN");
+-  else
+-    win_sparkle_set_lang("en");
+-  win_sparkle_init();
+   m_ui.Create(m_server.GetHWnd());
+ 
+   m_handler->Initialize();
+-  m_handler->OnUpdateUI([this]() { tray_icon.Refresh(); });
+ 
+-  tray_icon.Create(m_server.GetHWnd());
+-  tray_icon.Refresh();
++
++  // C6: YiQi.exe owns the single tray icon.
+ 
+   int ret = m_server.Run();
+ 
+   m_handler->Finalize();
+   m_ui.Destroy();
+   tray_icon.RemoveIcon();
+-  win_sparkle_cleanup();
++
+ 
+   return ret;
+ }
+@@ -50,17 +39,17 @@ void WeaselServerApp::SetupMenuHandlers() {
+   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
+                           [this] { return m_server.Stop() == 0; });
+   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
+-                          std::bind(execute, dir / L"WeaselDeployer.exe",
++                          std::bind(execute, dir / L"YiQiDeployer.exe",
+                                     std::wstring(L"/deploy")));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_SETTINGS,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
++      std::bind(execute, dir / L"YiQiDeployer.exe", std::wstring()));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_DICT_MANAGEMENT,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
++      std::bind(execute, dir / L"YiQiDeployer.exe", std::wstring(L"/dict")));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_SYNC,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/sync")));
++      std::bind(execute, dir / L"YiQiDeployer.exe", std::wstring(L"/sync")));
+   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
+                           std::bind(open, L"https://rime.im/docs/"));
+   m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,
+diff --git a/WeaselServer/WeaselServerApp.h b/WeaselServer/WeaselServerApp.h
+index d5e32e0..172390e 100644
+--- a/WeaselServer/WeaselServerApp.h
++++ b/WeaselServer/WeaselServerApp.h
+@@ -9,7 +9,7 @@
+ #include <filesystem>
+ #include <functional>
+ #include <memory>
+-#include <winsparkle.h>
++
+ 
+ #include "WeaselTrayIcon.h"
+ 
+@@ -34,18 +34,7 @@ class WeaselServerApp {
+   }
+ 
+   static bool check_update() {
+-    // when checked manually, show testing versions too
+-    std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
+-    std::wstring channel{};
+-    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
+-                                 L"UpdateChannel", channel);
+-    if (!ret && channel == L"testing") {
+-      feed_url = GetCustomResource("TestingManualUpdateFeedURL", "APPCAST");
+-    }
+-    if (!feed_url.empty()) {
+-      win_sparkle_set_appcast_url(feed_url.c_str());
+-    }
+-    win_sparkle_check_update_with_ui();
++    execute(install_dir() / L"YiQi.exe", L"--settings");
+     return true;
+   }
+ 
+diff --git a/WeaselSetup/WeaselSetup.cpp b/WeaselSetup/WeaselSetup.cpp
+index 9b2a240..0b1834e 100644
+--- a/WeaselSetup/WeaselSetup.cpp
++++ b/WeaselSetup/WeaselSetup.cpp
+@@ -1,11 +1,10 @@
+-﻿// WeaselSetup.cpp : main source file for WeaselSetup.exe
++﻿// WeaselSetup.cpp : main source file for YiQiSetup.exe
+ //
+ 
+ #include "stdafx.h"
+ 
+ #include "resource.h"
+ #include "WeaselUtility.h"
+-#include <thread>
+ 
+ #include "InstallOptionsDlg.h"
+ 
+@@ -21,6 +20,10 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
+                      HINSTANCE /*hPrevInstance*/,
+                      LPTSTR lpstrCmdLine,
+                      int /*nCmdShow*/) {
++  SYSTEM_INFO system = {};
++  GetNativeSystemInfo(&system);
++  if (system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64) return ERROR_NOT_SUPPORTED;
++  ImmDisableIME(-1);
+   HRESULT hRes = ::CoInitialize(NULL);
+   ATLASSERT(SUCCEEDED(hRes));
+ 
+@@ -56,11 +59,11 @@ static std::wstring install_dir() {
+ 
+ static int CustomInstall(bool installing) {
+   bool hant = false;
+-  bool silent = false;
++  bool silent = installing;
+   bool old_ime_support = false;
+   std::wstring user_dir;
+ 
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\YiQi\\Weasel";
+   HKEY hKey;
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+   if (ret == ERROR_SUCCESS) {
+@@ -98,14 +101,13 @@ static int CustomInstall(bool installing) {
+       _has_installed = dlg.installed;
+     }
+   }
+-  if (!_has_installed)
+-    if (0 != install(hant, silent, old_ime_support))
+-      return 1;
++  // Upgrades must replace and register both architectures, too.
++  if (0 != install(hant, silent, old_ime_support)) return 1;
+ 
+   if (user_dir.empty()) {
+     // default user dir %APPDATA%\Rime
+     WCHAR _path[MAX_PATH] = {0};
+-    ExpandEnvironmentStringsW(L"%APPDATA%\\Rime", _path, _countof(_path));
++    ExpandEnvironmentStringsW(L"%APPDATA%\\YiQi\\Rime", _path, _countof(_path));
+     user_dir = std::wstring(_path);
+   }
+   ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", user_dir.c_str(),
+@@ -122,22 +124,6 @@ static int CustomInstall(bool installing) {
+                MB_ICONERROR | MB_OK);
+     return 1;
+   }
+-  if (_has_installed) {
+-    std::wstring dir(install_dir());
+-    std::thread th([dir]() {
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"/q",
+-                    NULL, SW_SHOWNORMAL);
+-      Sleep(500);
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"",
+-                    NULL, SW_SHOWNORMAL);
+-      Sleep(500);
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselDeployer.exe").c_str(),
+-                    L"/deploy", NULL, SW_SHOWNORMAL);
+-    });
+-    th.detach();
+-    MSG_BY_IDS(IDS_STR_MODIFY_SUCCESS_INFO, IDS_STR_MODIFY_SUCCESS_CAP,
+-               MB_ICONINFORMATION | MB_OK);
+-  }
+ 
+   return 0;
+ }
+@@ -160,7 +146,7 @@ static int Run(LPTSTR lpCmdLine) {
+     } else {
+       MessageBox(
+           NULL,
+-          L"Usage: WeaselSetup.exe [options]\n"
++          L"Usage: YiQiSetup.exe [options]\n"
+           L"/? or /help    - Show this help message\n"
+           L"/u             - Uninstall Weasel\n"
+           L"/i             - Install Weasel\n"
+@@ -189,44 +175,44 @@ static int Run(LPTSTR lpCmdLine) {
+   }
+ 
+   if (auto res = GetParamByPrefix(lpCmdLine, L"/userdir:")) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"RimeUserDir", res, REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/ls", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"Language", L"chs", REG_SZ);
+   } else if (!wcscmp(L"/lt", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"Language", L"cht", REG_SZ);
+   } else if (!wcscmp(L"/le", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"Language", L"eng", REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/eu", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel\\Updates",
+                           L"CheckForUpdates", L"1", REG_SZ);
+   }
+   if (!wcscmp(L"/du", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel\\Updates",
+                           L"CheckForUpdates", L"0", REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/toggleime", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"ToggleImeOnOpenClose", L"yes", REG_SZ);
+   }
+   if (!wcscmp(L"/toggleascii", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"ToggleImeOnOpenClose", L"no", REG_SZ);
+   }
+   if (!wcscmp(L"/testing", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"UpdateChannel", L"testing", REG_SZ);
+   }
+   if (!wcscmp(L"/release", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                           L"UpdateChannel", L"release", REG_SZ);
+   }
+ 
+diff --git a/WeaselSetup/imesetup.cpp b/WeaselSetup/imesetup.cpp
+index ed48aea..b5c253b 100644
+--- a/WeaselSetup/imesetup.cpp
++++ b/WeaselSetup/imesetup.cpp
+@@ -8,34 +8,34 @@
+ #include <WeaselUtility.h>
+ #include "InstallOptionsDlg.h"
+ 
+-// {A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}
++// {7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}
+ static const GUID c_clsidTextService = {
+-    0xa3f4cded,
+-    0xb1e9,
+-    0x41ee,
+-    {0x9c, 0xa6, 0x7b, 0x4d, 0xd, 0xe6, 0xcb, 0xa}};
++    0x7e2a5c41,
++    0x8b19,
++    0x4f3a,
++    {0x9d, 0x14, 0x3c, 0x7e, 0x8a, 0x11, 0xf9, 0x01}};
+ 
+-// {3D02CAB6-2B8E-4781-BA20-1C9267529467}
++// {7E2A5C42-8B19-4F3A-9D14-3C7E8A11F902}
+ static const GUID c_guidProfile = {
+-    0x3d02cab6,
+-    0x2b8e,
+-    0x4781,
+-    {0xba, 0x20, 0x1c, 0x92, 0x67, 0x52, 0x94, 0x67}};
++    0x7e2a5c42,
++    0x8b19,
++    0x4f3a,
++    {0x9d, 0x14, 0x3c, 0x7e, 0x8a, 0x11, 0xf9, 0x02}};
+ 
+ // if in the future, option hant is extended, maybe a function to generate this
+ // info is required
+ #define PSZTITLE_HANS                                                     \
+-  L"0804:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-" \
+-  L"1C9267529467}"
++  L"0804:{7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}{7E2A5C42-8B19-4F3A-9D14-" \
++  L"3C7E8A11F902}"
+ #define PSZTITLE_HANT                                                     \
+-  L"0404:{A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}{3D02CAB6-2B8E-4781-BA20-" \
+-  L"1C9267529467}"
++  L"0404:{7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}{7E2A5C42-8B19-4F3A-9D14-" \
++  L"3C7E8A11F902}"
+ #define ILOT_UNINSTALL 0x00000001
+-typedef HRESULT(WINAPI* PTF_INSTALLLAYOUTORTIP)(LPCWSTR psz, DWORD dwFlags);
++typedef BOOL(WINAPI* PTF_INSTALLLAYOUTORTIP)(LPCWSTR psz, DWORD dwFlags);
+ 
+ #define WEASEL_WER_KEY                            \
+   L"SOFTWARE\\Microsoft\\Windows\\Windows Error " \
+-  L"Reporting\\LocalDumps\\WeaselServer.exe"
++  L"Reporting\\LocalDumps\\YiQiServer.exe"
+ 
+ BOOL copy_file(const std::wstring& src, const std::wstring& dest) {
+   BOOL ret = CopyFile(src.c_str(), dest.c_str(), FALSE);
+@@ -118,6 +118,41 @@ typedef int (*ime_register_func)(const std::wstring& ime_path,
+                                  bool hant,
+                                  bool silent);
+ 
++// C1: AMD64 package only. Explicit paths avoid redirection across regsvr32 launch.
++static std::wstring windows_directory() {
++  wchar_t path[MAX_PATH] = {};
++  return GetWindowsDirectoryW(path, MAX_PATH) ? path : L"";
++}
++static std::wstring source_directory() {
++  wchar_t path[MAX_PATH] = {};
++  const DWORD size = GetModuleFileNameW(NULL, path, MAX_PATH);
++  if (!size || size >= MAX_PATH) return {};
++  return fs::path(path).parent_path().wstring();
++}
++static bool remove_if_present(const std::wstring& path, bool native) {
++  const auto remove = [&]() {
++    const DWORD attributes = GetFileAttributesW(path.c_str());
++    if (attributes == INVALID_FILE_ATTRIBUTES) {
++      const DWORD error = GetLastError();
++      return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
++    }
++    return delete_file(path) != FALSE;
++  };
++  if (!native) return remove();
++  PVOID previous = nullptr;
++  if (!Wow64DisableWow64FsRedirection(&previous)) return false;
++  const bool removed = remove();
++  const bool restored = Wow64RevertWow64FsRedirection(previous) != FALSE;
++  return removed && restored;
++}
++static bool yiqi_registration_absent(REGSAM view) {
++  HKEY key = NULL;
++  const LONG status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
++      L"Software\\Classes\\CLSID\\{7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}",
++      0, KEY_READ | view, &key);
++  if (key) RegCloseKey(key);
++  return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
++}
+ int install_ime_file(std::wstring& srcPath,
+                      const std::wstring& ext,
+                      bool hant,
+@@ -126,7 +161,7 @@ int install_ime_file(std::wstring& srcPath,
+   WCHAR path[MAX_PATH];
+   GetModuleFileNameW(GetModuleHandle(NULL), path, _countof(path));
+ 
+-  std::wstring srcFileName = L"weasel";
++  std::wstring srcFileName = L"yiqi";
+ 
+   srcFileName += ext;
+   WCHAR drive[_MAX_DRIVE];
+@@ -136,7 +171,7 @@ int install_ime_file(std::wstring& srcPath,
+   srcPath = std::wstring(drive) + dir + srcFileName;
+ 
+   GetSystemDirectoryW(path, _countof(path));
+-  std::wstring destPath = std::wstring(path) + L"\\weasel" + ext;
++  std::wstring destPath = std::wstring(path) + L"\\yiqi" + ext;
+ 
+   int retval = 0;
+   // 复制 .dll/.ime 到系统目录
+@@ -168,7 +203,7 @@ int install_ime_file(std::wstring& srcPath,
+         std::wstring srcPathARM32 = srcPath;
+         ireplace_last(srcPathARM32, ext, L"ARM" + ext);
+ 
+-        std::wstring destPathARM32 = std::wstring(sysarm32) + L"\\weasel" + ext;
++        std::wstring destPathARM32 = std::wstring(sysarm32) + L"\\yiqi" + ext;
+         if (!copy_file(srcPathARM32, destPathARM32)) {
+           MSG_NOT_SILENT_ID_CAP(silent, destPathARM32.c_str(),
+                                 IDS_STR_INSTALL_FAILED, MB_ICONERROR | MB_OK);
+@@ -205,7 +240,7 @@ int install_ime_file(std::wstring& srcPath,
+ 
+       // Since weaselARM64X is just a redirector we don't have separate
+       // HANS and HANT variants.
+-      srcPath = std::wstring(drive) + dir + L"weaselARM64X" + ext;
++      srcPath = std::wstring(drive) + dir + L"yiqiARM64X" + ext;
+     } else {
+       ireplace_last(srcPath, ext, L"x64" + ext);
+     }
+@@ -215,60 +250,32 @@ int install_ime_file(std::wstring& srcPath,
+                             MB_ICONERROR | MB_OK);
+       return 1;
+     }
+-    retval += func(destPath, true, true, false, hant, silent);
+     if (Wow64RevertWow64FsRedirection(OldValue) == FALSE) {
+       MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRRECOVERFSREDIRECT,
+                             IDS_STR_INSTALL_FAILED, MB_ICONERROR | MB_OK);
+       return 1;
+     }
++    retval += func(destPath, true, true, false, hant, silent);
+   }
+   return retval;
+ }
+ 
+-int uninstall_ime_file(const std::wstring& ext,
+-                       bool silent,
+-                       ime_register_func func) {
+-  int retval = 0;
+-  WCHAR path[MAX_PATH];
+-  GetSystemDirectoryW(path, _countof(path));
+-  std::wstring imePath(path);
+-  imePath += L"\\weasel" + ext;
+-  retval += func(imePath, false, false, false, false, silent);
+-  delete_file(imePath);
+-  if (is_wow64()) {
+-    retval += func(imePath, false, true, false, false, silent);
+-    PVOID OldValue = NULL;
+-    if (Wow64DisableWow64FsRedirection(&OldValue) == FALSE) {
+-      MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRCANCELFSREDIRECT,
+-                            IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
+-      return 1;
+-    }
+-
+-    if (is_arm64_machine()) {
+-      WCHAR sysarm32[MAX_PATH];
+-      if (get_wow_arm32_system_dir(sysarm32, _countof(sysarm32)) > 0) {
+-        std::wstring imePathARM32 = std::wstring(sysarm32) + L"\\weasel" + ext;
+-        retval += func(imePathARM32, false, true, true, false, silent);
+-        delete_file(imePathARM32);
+-      }
+-
+-      std::wstring imePathX64 = imePath;
+-      ireplace_last(imePathX64, ext, L"x64" + ext);
+-      delete_file(imePathX64);
+-
+-      std::wstring imePathARM64 = imePath;
+-      ireplace_last(imePathARM64, ext, L"ARM64" + ext);
+-      delete_file(imePathARM64);
+-    }
+-
+-    delete_file(imePath);
+-    if (Wow64RevertWow64FsRedirection(OldValue) == FALSE) {
+-      MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRRECOVERFSREDIRECT,
+-                            IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
+-      return 1;
+-    }
+-  }
+-  return retval;
++int uninstall_ime_file(const std::wstring& ext, bool silent, ime_register_func func) {
++  const auto root = source_directory();
++  const auto windows = windows_directory();
++  if (root.empty() || windows.empty()) return 1;
++  const auto source32 = root + L"\\yiqi" + ext;
++  const auto source64 = root + L"\\yiqix64" + ext;
++  // Load the still-packaged DLLs for unregistration: retries work even if a
++  // previous attempt already removed a system copy. Delete neither on failure.
++  const int first = func(source32, false, false, false, false, silent);
++  const int second = func(source64, false, true, false, false, silent);
++  if (first || second) return 1;
++  if (ext == L".dll" && (!yiqi_registration_absent(KEY_WOW64_32KEY) ||
++                        !yiqi_registration_absent(KEY_WOW64_64KEY))) return 1;
++  const bool removed32 = remove_if_present(windows + L"\\SysWOW64\\yiqi" + ext, false);
++  const bool removed64 = remove_if_present(windows + L"\\System32\\yiqi" + ext, true);
++  return removed32 && removed64 ? 0 : 1;
+ }
+ 
+ // 注册IME输入法
+@@ -306,7 +313,7 @@ int register_ime(const std::wstring& ime_path,
+             ret = RegQueryValueEx(hSubKey, L"Ime File", NULL, &type,
+                                   (LPBYTE)imeFile, &len);
+             if (ret = ERROR_SUCCESS) {
+-              if (_wcsicmp(imeFile, L"weasel.ime") == 0) {
++              if (_wcsicmp(imeFile, L"yiqi.ime") == 0) {
+                 hKL = (HKL)k;  // already there
+               }
+             }
+@@ -315,7 +322,7 @@ int register_ime(const std::wstring& ime_path,
+             // found a spare number to register
+             ret = RegCreateKey(hKey, hkl_str, &hSubKey);
+             if (ret == ERROR_SUCCESS) {
+-              const WCHAR ime_file[] = L"weasel.ime";
++              const WCHAR ime_file[] = L"yiqi.ime";
+               RegSetValueEx(hSubKey, L"Ime File", 0, REG_SZ, (LPBYTE)ime_file,
+                             sizeof(ime_file));
+               const WCHAR layout_file[] = L"kbdus.dll";
+@@ -400,8 +407,8 @@ int register_ime(const std::wstring& ime_path,
+       if (ret != ERROR_SUCCESS)
+         continue;
+ 
+-      // 小狼毫?
+-      if (_wcsicmp(imeFile, L"weasel.ime") == 0) {
++      // 一炁输入法?
++      if (_wcsicmp(imeFile, L"yiqi.ime") == 0) {
+         DWORD value;
+         swscanf_s(subKey, L"%x", &value);
+         UnloadKeyboardLayout((HKL)value);
+@@ -503,13 +510,10 @@ int register_text_service(const std::wstring& tsf_path,
+     }
+   }
+ 
+-  std::wstring app = L"regsvr32.exe";
+-  if (is_wowarm32) {
+-    WCHAR sysarm32[MAX_PATH];
+-    get_wow_arm32_system_dir(sysarm32, _countof(sysarm32));
+-
+-    app = std::wstring(sysarm32) + L"\\" + app;
+-  }
++  const auto windows = windows_directory();
++  if (windows.empty()) return 1;
++  const std::wstring app = windows + (is_wow64 ? L"\\Sysnative\\regsvr32.exe" : L"\\SysWOW64\\regsvr32.exe");
++  if (is_wowarm32) return ERROR_NOT_SUPPORTED;
+ 
+   SHELLEXECUTEINFOW shExInfo = {0};
+   shExInfo.cbSize = sizeof(shExInfo);
+@@ -522,8 +526,12 @@ int register_text_service(const std::wstring& tsf_path,
+   shExInfo.nShow = SW_SHOW;
+   shExInfo.hInstApp = 0;
+   if (ShellExecuteExW(&shExInfo)) {
+-    WaitForSingleObject(shExInfo.hProcess, INFINITE);
+-    CloseHandle(shExInfo.hProcess);
++    DWORD code = 1;
++    const bool ok = shExInfo.hProcess &&
++        WaitForSingleObject(shExInfo.hProcess, INFINITE) == WAIT_OBJECT_0 &&
++        GetExitCodeProcess(shExInfo.hProcess, &code) && code == 0;
++    if (shExInfo.hProcess) CloseHandle(shExInfo.hProcess);
++    if (!ok) return 1;
+   } else {
+     WCHAR msg[100];
+     CString str;
+@@ -568,7 +576,7 @@ int install(bool hant, bool silent, bool old_ime_support) {
+     return 1;
+   }
+ 
+-  const std::wstring executable = L"WeaselServer.exe";
++  const std::wstring executable = L"YiQiServer.exe";
+   ret = SetRegKeyValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"ServerExecutable",
+                        executable.c_str(), REG_SZ);
+   if (FAILED(HRESULT_FROM_WIN32(ret))) {
+@@ -581,19 +589,12 @@ int install(bool hant, bool silent, bool old_ime_support) {
+   // https://learn.microsoft.com/zh-cn/windows/win32/tsf/installlayoutortip
+   // example in ref page not right with "*PTF_ INSTALLLAYOUTORTIP"
+   // space inside should be removed
+-  HMODULE hInputDLL = LoadLibrary(TEXT("input.dll"));
+-  if (hInputDLL) {
+-    PTF_INSTALLLAYOUTORTIP pfnInstallLayoutOrTip;
+-    pfnInstallLayoutOrTip =
+-        (PTF_INSTALLLAYOUTORTIP)GetProcAddress(hInputDLL, "InstallLayoutOrTip");
+-    if (pfnInstallLayoutOrTip) {
+-      if (hant)
+-        (*pfnInstallLayoutOrTip)(PSZTITLE_HANT, 0);
+-      else
+-        (*pfnInstallLayoutOrTip)(PSZTITLE_HANS, 0);
+-    }
+-    FreeLibrary(hInputDLL);
+-  }
++  HMODULE input = LoadLibraryExW(L"input.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!input) return 1;
++  const auto installTip = reinterpret_cast<PTF_INSTALLLAYOUTORTIP>(GetProcAddress(input, "InstallLayoutOrTip"));
++  const bool enabled = installTip && installTip(hant ? PSZTITLE_HANT : PSZTITLE_HANS, 0);
++  FreeLibrary(input);
++  if (!enabled) return 1;
+ 
+   // https://learn.microsoft.com/zh-cn/windows/win32/wer/collecting-user-mode-dumps
+   const std::wstring dmpPathW = WeaselLogPath().wstring();
+@@ -623,7 +624,7 @@ int uninstall(bool silent) {
+   // 注销输入法
+   int retval = 0;
+ 
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\YiQi\\Weasel";
+   HKEY hKey;
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+   if (ret == ERROR_SUCCESS) {
+@@ -649,8 +650,8 @@ int uninstall(bool silent) {
+     RegCloseKey(hKey);
+   }
+ 
+-  uninstall_ime_file(L".ime", silent, &register_ime);
+   retval += uninstall_ime_file(L".dll", silent, &register_text_service);
++  if (retval) return 1;
+ 
+   // 清除注册信息
+   RegDeleteKey(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY);
+@@ -658,7 +659,7 @@ int uninstall(bool silent) {
+ 
+   // delete WER register,
+   // "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error
+-  // Reporting\\LocalDumps\\WeaselServer.exe" no WOW64 redirect
++  // Reporting\\LocalDumps\\YiQiServer.exe" no WOW64 redirect
+ 
+   auto flag_wow64 = is_wow64() ? KEY_WOW64_64KEY : 0;
+   RegDeleteKeyEx(HKEY_LOCAL_MACHINE, WEASEL_WER_KEY, flag_wow64, 0);
+@@ -675,7 +676,7 @@ bool has_installed() {
+   WCHAR path[MAX_PATH];
+   GetSystemDirectory(path, _countof(path));
+   std::wstring sysPath(path);
+-  DWORD attr = GetFileAttributesW((sysPath + L"\\weasel.dll").c_str());
++  DWORD attr = GetFileAttributesW((sysPath + L"\\yiqi.dll").c_str());
+   return (attr != INVALID_FILE_ATTRIBUTES &&
+           !(attr & FILE_ATTRIBUTE_DIRECTORY));
+ }
+diff --git a/WeaselTSF/Globals.cpp b/WeaselTSF/Globals.cpp
+index c5d28b9..afc4fae 100644
+--- a/WeaselTSF/Globals.cpp
++++ b/WeaselTSF/Globals.cpp
+@@ -7,19 +7,19 @@ LONG g_cRefDll = -1;
+ 
+ CRITICAL_SECTION g_cs;
+ 
+-// {A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}
++// {7E2A5C41-8B19-4F3A-9D14-3C7E8A11F901}
+ static const GUID c_clsidTextService = {
+-    0xa3f4cded,
+-    0xb1e9,
+-    0x41ee,
+-    {0x9c, 0xa6, 0x7b, 0x4d, 0xd, 0xe6, 0xcb, 0xa}};
++    0x7e2a5c41,
++    0x8b19,
++    0x4f3a,
++    {0x9d, 0x14, 0x3c, 0x7e, 0x8a, 0x11, 0xf9, 0x01}};
+ 
+-// {3D02CAB6-2B8E-4781-BA20-1C9267529467}
++// {7E2A5C42-8B19-4F3A-9D14-3C7E8A11F902}
+ static const GUID c_guidProfile = {
+-    0x3d02cab6,
+-    0x2b8e,
+-    0x4781,
+-    {0xba, 0x20, 0x1c, 0x92, 0x67, 0x52, 0x94, 0x67}};
++    0x7e2a5c42,
++    0x8b19,
++    0x4f3a,
++    {0x9d, 0x14, 0x3c, 0x7e, 0x8a, 0x11, 0xf9, 0x02}};
+ 
+ // {341F9E3A-B8AD-499D-936C-48701E329FB2}
+ static const GUID c_guidLangBarItemButton = {
+diff --git a/WeaselTSF/LanguageBar.cpp b/WeaselTSF/LanguageBar.cpp
+index a03b615..8e58e45 100644
+--- a/WeaselTSF/LanguageBar.cpp
++++ b/WeaselTSF/LanguageBar.cpp
+@@ -37,9 +37,9 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
+ static LPCWSTR GetWeaselRegName() {
+   LPCWSTR WEASEL_REG_NAME_;
+   if (is_wow64())
+-    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\Rime\\Weasel";
++    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\YiQi\\Weasel";
+   else
+-    WEASEL_REG_NAME_ = L"Software\\Rime\\Weasel";
++    WEASEL_REG_NAME_ = L"Software\\YiQi\\Weasel";
+ 
+   return WEASEL_REG_NAME_;
+ }
+@@ -306,21 +306,18 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+       if (RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(),
+                             L"WeaselRoot", dir) == ERROR_SUCCESS) {
+         if (wID == ID_WEASELTRAY_RERUN_SERVICE) {
+-          std::thread th([dir]() {
+-            ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
+-                          NULL, dir.c_str(), SW_HIDE);
+-          });
+-          th.detach();
++          ShellExecuteW(NULL, L"open", (dir + L"\\YiQiServer.exe").c_str(),
++                        L"/restart", dir.c_str(), SW_HIDE);
+         } else
+           explore(dir);
+       }
+       break;
+     case ID_WEASELTRAY_USERCONFIG:
+-      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
++      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\YiQi\\Weasel",
+                                    L"RimeUserDir", dir)) ||
+           dir.empty()) {
+         WCHAR _path[MAX_PATH] = {0};
+-        ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
++        ExpandEnvironmentStringsW(L"%AppData%\\YiQi\\Rime", _path, _countof(_path));
+         dir = std::wstring(_path);
+       }
+       if (!dir.empty() && fs::exists(dir))
+diff --git a/WeaselTSF/Register.cpp b/WeaselTSF/Register.cpp
+index 69dccc5..504204f 100644
+--- a/WeaselTSF/Register.cpp
++++ b/WeaselTSF/Register.cpp
+@@ -31,7 +31,7 @@ HKL FindIME(LANGID langid) {
+         ret = RegQueryValueExW(hSubKey, L"Ime File", NULL, &type, (LPBYTE)data,
+                                &size);
+         if (ret == ERROR_SUCCESS && type == REG_SZ &&
+-            _wcsicmp(data, L"weasel.ime") == 0)
++            _wcsicmp(data, L"yiqi.ime") == 0)
+           hKL = (HKL)id;
+       }
+       RegCloseKey(hSubKey);
+@@ -222,7 +222,7 @@ BOOL RegisterServer() {
+         // weaselARM64.dll Rewrite the path to point to the redirector.
+ 
+         char wrapperPath[MAX_PATH];
+-        StringCbCatA(achFileName, MAX_PATH, "\\..\\weasel.dll");
++        StringCbCatA(achFileName, MAX_PATH, "\\..\\yiqi.dll");
+         GetFullPathNameA(achFileName, MAX_PATH, wrapperPath, NULL);
+         memcpy(achFileName, wrapperPath, MAX_PATH);
+       }
+diff --git a/WeaselTSF/WeaselTSF.cpp b/WeaselTSF/WeaselTSF.cpp
+index 590d3b8..526a932 100644
+--- a/WeaselTSF/WeaselTSF.cpp
++++ b/WeaselTSF/WeaselTSF.cpp
+@@ -1,7 +1,6 @@
+ ﻿#include "stdafx.h"
+ 
+ #include <WeaselIPCData.h>
+-#include <thread>
+ #include <shellapi.h>
+ #include "WeaselTSF.h"
+ #include "CandidateList.h"
+@@ -108,7 +107,7 @@ STDAPI WeaselTSF::Deactivate() {
+ 
+   _UninitCompartment();
+ 
+-  _UninitThreadMgrEventSink();
++  _UninitThreadFocusSink();
+ 
+   _pThreadMgr = NULL;
+ 
+@@ -170,7 +169,7 @@ ExitError:
+ 
+ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
+   std::wstring _ToggleImeOnOpenClose{};
+-  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\YiQi\\weasel",
+                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
+   _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
+   if (m_client.Echo()) {
+@@ -197,6 +196,7 @@ BOOL WeaselTSF::_InitThreadFocusSink() {
+   return TRUE;
+ }
+ void WeaselTSF::_UninitThreadFocusSink() {
++  if (!_pThreadMgr || _dwThreadFocusSinkCookie == TF_INVALID_COOKIE) return;
+   com_ptr<ITfSource> pSource;
+   if (FAILED(_pThreadMgr->QueryInterface(&pSource)))
+     return;
+@@ -223,7 +223,7 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
+ 
+ void WeaselTSF::_Reconnect() {
+   m_client.Disconnect();
+-  m_client.Connect(NULL);
++  if (!m_client.Connect(NULL)) return;
+   m_client.StartSession();
+   weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
+   bool ok = m_client.GetResponseData(std::ref(parser));
+@@ -232,32 +232,23 @@ void WeaselTSF::_Reconnect() {
+   }
+ }
+ 
+-static unsigned int retry = 0;
+-
++// C1/C2: The first connection may start the same-user service, without replaying keys.
+ bool WeaselTSF::_EnsureServerConnected() {
+-  if (!m_client.Echo()) {
++  if (m_client.Echo()) return true;
++  _Reconnect();
++  if (m_client.Echo()) return true;
++  const auto now = GetTickCount64();
++  if (now < _nextServerLaunch) return false;
++  _nextServerLaunch = now + 2000;
++  const auto dir = _GetRootDir();
++  if (dir.empty()) return false;
++  HANDLE deploying = OpenMutexW(SYNCHRONIZE, FALSE, L"YiQiDeployerExclusiveMutex");
++  if (deploying) { CloseHandle(deploying); return false; }
++  ShellExecuteW(NULL, L"open", (dir + L"\\YiQiServer.exe").c_str(), NULL, dir.c_str(), SW_HIDE);
++  for (int attempt = 0; attempt < 10; ++attempt) {
++    Sleep(50);
+     _Reconnect();
+-    retry++;
+-    if (retry >= 6) {
+-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
+-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS) {
+-        std::wstring dir = _GetRootDir();
+-        std::thread th([dir, this]() {
+-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
+-                        NULL, dir.c_str(), SW_HIDE);
+-          // wait 500ms, then reconnect
+-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+-          _Reconnect();
+-        });
+-        th.detach();
+-      }
+-      if (hMutex) {
+-        CloseHandle(hMutex);
+-      }
+-      retry = 0;
+-    }
+-    return (m_client.Echo() != 0);
+-  } else {
+-    return true;
++    if (m_client.Echo()) return true;
+   }
++  return false;
+ }
+diff --git a/WeaselTSF/WeaselTSF.h b/WeaselTSF/WeaselTSF.h
+index 696d3cc..adab9ff 100644
+--- a/WeaselTSF/WeaselTSF.h
++++ b/WeaselTSF/WeaselTSF.h
+@@ -129,6 +129,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
+ 
+   /* IPC */
+   bool _EnsureServerConnected();
++  ULONGLONG _nextServerLaunch = 0;
+ 
+   /* UI */
+   void _UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
+diff --git a/WeaselUI/WeaselPanel.cpp b/WeaselUI/WeaselPanel.cpp
+index 18964a0..b66ceea 100644
+--- a/WeaselUI/WeaselPanel.cpp
++++ b/WeaselUI/WeaselPanel.cpp
+@@ -1,4 +1,5 @@
+ #include "stdafx.h"
++#include "QiDesignTokens.h"
+ #include "WeaselPanel.h"
+ 
+ #include <utility>
+@@ -99,6 +100,7 @@ WeaselPanel::~WeaselPanel() {
+ void WeaselPanel::_ResizeWindow() {
+   CDCHandle dc = GetDC();
+   CSize m_size = m_layout->GetContentSize();
++  if (m_candidateCount) m_size.cx += DPI_SCALE(88);
+   SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
+   ReleaseDC(dc);
+@@ -266,6 +268,17 @@ LRESULT WeaselPanel::OnLeftClickedUp(UINT uMsg,
+   point.x = GET_X_LPARAM(lParam);
+   point.y = GET_Y_LPARAM(lParam);
+ 
++  // C2: Use the same rectangle for drawing and click hit testing.
++  if (m_candidateCount && _QiButtonRect().PtInRect(point)) {
++    ::KillTimer(m_hWnd, AUTOREV_TIMER);
++    if (_UICallback) {
++      size_t command = 0x7ffffffe;
++      _UICallback(&command, NULL, NULL, NULL);
++    }
++    bHandled = true;
++    return 0;
++  }
++
+   ::KillTimer(m_hWnd, AUTOREV_TIMER);
+   bar_scale_ = 1.0;
+   ptimer = 0;
+@@ -987,6 +1000,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
+     if ((!m_ctx.empty() && !m_style.inline_preedit) ||
+         (m_style.inline_preedit && (m_candidateCount || !m_ctx.aux.empty()))) {
+       CRect backrc = m_layout->GetContentRect();
++      if (m_candidateCount) backrc.right += DPI_SCALE(88);
+       _HighlightText(memDC, backrc, m_style.back_color, m_style.shadow_color,
+                      DPI_SCALE(m_style.round_corner_ex), BackType::BACKGROUND,
+                      IsToRoundStruct(), m_style.border_color);
+@@ -1021,6 +1035,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
+     // draw candidates string
+     if (m_candidateCount)
+       drawn |= _DrawCandidates(memDC);
++    if (m_candidateCount) _QiDrawButton();
+     if (FAILED(pDWR->pRenderTarget->EndDraw())) {
+       _InitFontRes(true);
+       Refresh();
+@@ -1268,3 +1283,40 @@ void WeaselPanel::_TextOut(const CRect& rc,
+ #endif
+   }
+ }
++
++// C2: Direct2D fills and text share the candidate window DPI and rendering target.
++CRect WeaselPanel::_QiButtonRect() {
++  const CRect content = m_layout->GetContentRect();
++  const int height = (std::min)(DPI_SCALE(30), content.Height());
++  const int top = content.top + (content.Height() - height) / 2;
++  return CRect(content.right + DPI_SCALE(18), top,
++               content.right + DPI_SCALE(76), top + height);
++}
++void WeaselPanel::_QiDrawButton() {
++  const CRect rc = _QiButtonRect();
++  const bool dark = (m_style.back_color & 0xff) < 128;
++  ComPtr<ID2D1SolidColorBrush> brush;
++  auto target = pDWR->pRenderTarget.Get();
++  target->CreateSolidColorBrush(D2D1::ColorF(dark ? yiqi::BorderDark : yiqi::BorderLight), &brush);
++  if (!brush) return;
++  const float x = static_cast<float>(rc.left - DPI_SCALE(9));
++  target->DrawLine(D2D1::Point2F(x, static_cast<float>(rc.top + DPI_SCALE(4))),
++                   D2D1::Point2F(x, static_cast<float>(rc.bottom - DPI_SCALE(4))), brush.Get());
++  brush->SetColor(D2D1::ColorF(dark ? yiqi::AccentDark : yiqi::AccentLight, 0.12f));
++  target->FillRoundedRectangle(D2D1::RoundedRect(
++      D2D1::RectF(static_cast<float>(rc.left), static_cast<float>(rc.top),
++                  static_cast<float>(rc.right), static_cast<float>(rc.bottom)),
++      static_cast<float>(DPI_SCALE(yiqi::ControlRadius)), static_cast<float>(DPI_SCALE(yiqi::ControlRadius))), brush.Get());
++  ComPtr<IDWriteTextFormat> format;
++  pDWR->pDWFactory->CreateTextFormat(m_style.label_font_face.c_str(), nullptr,
++      DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
++      static_cast<float>(DPI_SCALE(m_style.label_font_point * 96 / 72)), L"zh-CN", &format);
++  if (!format) return;
++  format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
++  format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
++  brush->SetColor(D2D1::ColorF(dark ? yiqi::AccentDark : yiqi::AccentLight));
++  const wchar_t* label = m_status.schema_id == L"rime_frost" ? L"全拼" : L"双拼";
++  target->DrawText(label, 2, format.Get(), D2D1::RectF(
++      static_cast<float>(rc.left), static_cast<float>(rc.top),
++      static_cast<float>(rc.right), static_cast<float>(rc.bottom)), brush.Get());
++}
+diff --git a/WeaselUI/WeaselPanel.h b/WeaselUI/WeaselPanel.h
+index 478e798..e9b840a 100644
+--- a/WeaselUI/WeaselPanel.h
++++ b/WeaselUI/WeaselPanel.h
+@@ -83,6 +83,8 @@ class WeaselPanel
+   bool m_mouse_entry = false;
+   void _CreateLayout();
+   void _ResizeWindow();
++  CRect _QiButtonRect();
++  void _QiDrawButton();
+   void _RepositionWindow(const bool& adj = false);
+   bool _DrawPreedit(const Text& text, CDCHandle dc, const CRect& rc);
+   bool _DrawPreeditBack(const Text& text, CDCHandle dc, const CRect& rc);
+diff --git a/include/WeaselConstants.h b/include/WeaselConstants.h
+index 09625e4..118e50e 100644
+--- a/include/WeaselConstants.h
++++ b/include/WeaselConstants.h
+@@ -1,8 +1,8 @@
+ ﻿#pragma once
+ 
+-#define WEASEL_CODE_NAME "Weasel"
+-#define WEASEL_REG_KEY L"Software\\Rime\\Weasel"
+-#define RIME_REG_KEY L"Software\\Rime"
++#define WEASEL_CODE_NAME "YiQi"
++#define WEASEL_REG_KEY L"Software\\YiQi\\Weasel"
++#define RIME_REG_KEY L"Software\\YiQi"
+ 
+ #define STRINGIZE(x) #x
+ #define VERSION_STR(x) STRINGIZE(x)
+diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
+index 3065cb5..961b617 100644
+--- a/include/WeaselIPC.h
++++ b/include/WeaselIPC.h
+@@ -6,8 +6,8 @@
+ #include <memory>
+ #include <KeyEvent.h>
+ 
+-#define WEASEL_IPC_WINDOW L"WeaselIPCWindow_1.0"
+-#define WEASEL_IPC_PIPE_NAME L"WeaselNamedPipe"
++#define WEASEL_IPC_WINDOW L"YiQiIPCWindow_1.0"
++#define WEASEL_IPC_PIPE_NAME L"YiQiNamedPipe"
+ 
+ #define WEASEL_IPC_METADATA_SIZE 1024
+ #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
+diff --git a/include/WeaselUtility.h b/include/WeaselUtility.h
+index 54f840f..5c3b9dc 100755
+--- a/include/WeaselUtility.h
++++ b/include/WeaselUtility.h
+@@ -194,9 +194,9 @@ inline std::wstring get_weasel_ime_name() {
+       langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_HONGKONG) ||
+       langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SINGAPORE) ||
+       langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_MACAU)) {
+-    return L"小狼毫";
++    return L"一炁输入法";
+   } else {
+-    return L"Weasel";
++    return L"一炁输入法";
+   }
+ }
+ 
+@@ -217,7 +217,7 @@ inline LONG RegGetStringValue(HKEY key,
+ 
+ inline LANGID get_language_id() {
+   std::wstring lang{};
+-  if (RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
++  if (RegGetStringValue(HKEY_CURRENT_USER, L"Software\\YiQi\\Weasel",
+                         L"Language", lang) == ERROR_SUCCESS) {
+     if (lang == L"chs")
+       return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
