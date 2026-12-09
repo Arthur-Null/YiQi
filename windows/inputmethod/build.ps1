@@ -81,7 +81,8 @@ try {
     cscript.exe //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION
     Check-Native 'Render MSBuild properties'
     foreach ($Platform in @('x64', 'Win32')) {
-        msbuild.exe weasel.sln /m /t:Build /p:Configuration=Release "/p:Platform=$Platform" /p:PlatformToolset=v143
+        # TSF and IME share .lib/.exp outputs on both architectures; serialize projects.
+        msbuild.exe weasel.sln /m:1 /t:Build /p:Configuration=Release "/p:Platform=$Platform" /p:PlatformToolset=v143
         Check-Native "Build Weasel $Platform"
     }
     # Explicitly link the shipped Win32 Setup executable.
