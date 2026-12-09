@@ -1,0 +1,200 @@
+{
+  "version": "1.0.0",
+  "benchmark": "android",
+  "description": "移动端键盘声明式契约（以当前 Android 微信风键盘为基准冻结 V1，供 Android 主题与 iOS UIKit 1:1 对齐）",
+  "topBar": {
+    "height": 42,
+    "idleLeft": ["settings"],
+    "idleCenter": "clipboard_pill",
+    "idleRight": ["emoji", "clipboard_panel", "scheme_badge", "dismiss"],
+    "schemeBadge": {
+      "flypyLabel": "双",
+      "quanpinLabel": "全",
+      "style": "rounded_outline_badge"
+    },
+    "clipboardPill": {
+      "timeoutSec": 100,
+      "maxPreviewChars": 24,
+      "tapAction": "insert_full_text_and_dismiss",
+      "hasCloseButton": true
+    },
+    "composing": {
+      "showInlinePreedit": true,
+      "horizontalScrollCandidates": true,
+      "rightAction": "toggle_expand_candidates"
+    }
+  },
+  "behaviors": {
+    "shift": {
+      "modes": ["off", "once", "locked"],
+      "doubleTapWindowMs": 400,
+      "keepKeyBackgroundConstant": true,
+      "icons": {
+        "off": "qi_shift",
+        "once": "qi_shift_on",
+        "locked": "qi_shift_lock"
+      }
+    },
+    "longPressMs": 420,
+    "backspaceRepeatDelayMs": 400,
+    "backspaceRepeatIntervalMs": 80,
+    "slideCursorOnKeys": true,
+    "spaceShowsCurrentScheme": true,
+    "schemeToggleReinterpretsPreedit": true,
+    "enterLabels": {
+      "go": "前往",
+      "done": "完成",
+      "next": "下一步",
+      "pre": "上一步",
+      "search": "搜索",
+      "send": "发送",
+      "default": "换行"
+    }
+  },
+  "pages": {
+    "qwerty": {
+      "rows": [
+        [
+          { "key": "q", "label": "Q", "hint": "1", "width": 10 },
+          { "key": "w", "label": "W", "hint": "2", "width": 10 },
+          { "key": "e", "label": "E", "hint": "3", "width": 10 },
+          { "key": "r", "label": "R", "hint": "4", "width": 10 },
+          { "key": "t", "label": "T", "hint": "5", "width": 10 },
+          { "key": "y", "label": "Y", "hint": "6", "width": 10 },
+          { "key": "u", "label": "U", "hint": "7", "width": 10 },
+          { "key": "i", "label": "I", "hint": "8", "width": 10 },
+          { "key": "o", "label": "O", "hint": "9", "width": 10 },
+          { "key": "p", "label": "P", "hint": "0", "width": 10 }
+        ],
+        [
+          { "spacer": 5 },
+          { "key": "a", "label": "A", "hint": "-", "width": 10 },
+          { "key": "s", "label": "S", "hint": "/", "width": 10 },
+          { "key": "d", "label": "D", "hint": ":", "width": 10 },
+          { "key": "f", "label": "F", "hint": ";", "width": 10 },
+          { "key": "g", "label": "G", "hint": "(", "width": 10 },
+          { "key": "h", "label": "H", "hint": ")", "width": 10 },
+          { "key": "j", "label": "J", "hint": "~", "width": 10 },
+          { "key": "k", "label": "K", "hint": "“", "width": 10 },
+          { "key": "l", "label": "L", "hint": "”", "width": 10 },
+          { "spacer": 5 }
+        ],
+        [
+          { "action": "shift", "style": "fn", "width": 13.5 },
+          { "spacer": 1.5 },
+          { "key": "z", "label": "Z", "hint": "@", "width": 10 },
+          { "key": "x", "label": "X", "hint": ".", "width": 10 },
+          { "key": "c", "label": "C", "hint": "#", "width": 10 },
+          { "key": "v", "label": "V", "hint": "、", "width": 10 },
+          { "key": "b", "label": "B", "hint": "?", "width": 10 },
+          { "key": "n", "label": "N", "hint": "!", "width": 10 },
+          { "key": "m", "label": "M", "hint": "…", "width": 10 },
+          { "spacer": 1.5 },
+          { "action": "backspace", "style": "fn", "width": 13.5 }
+        ],
+        [
+          { "action": "page:digits", "label": "123", "style": "fn", "width": 19 },
+          { "key": ",", "label": "，", "asciiLabel": ",", "hint": "。", "asciiHint": ".", "width": 10 },
+          { "action": "space", "width": 38 },
+          { "action": "toggle_ascii", "labels": { "cn": "中", "en": "英" }, "style": "fn", "width": 11 },
+          { "action": "return", "style": "fn", "width": 22 }
+        ]
+      ],
+      "iosGlobeFallback": {
+        "note": "仅当 UIInputViewController.needsInputModeSwitchKey == true 时，从 123 (19%) 拆分为 123 (11%) + globe (8%)，不挤压其余按键",
+        "digitsWidth": 11,
+        "globeWidth": 8
+      }
+    },
+    "digits": {
+      "rows": [
+        [
+          { "text": "1", "width": 10 }, { "text": "2", "width": 10 }, { "text": "3", "width": 10 },
+          { "text": "4", "width": 10 }, { "text": "5", "width": 10 }, { "text": "6", "width": 10 },
+          { "text": "7", "width": 10 }, { "text": "8", "width": 10 }, { "text": "9", "width": 10 },
+          { "text": "0", "width": 10 }
+        ],
+        [
+          { "text": "-", "width": 10 }, { "text": "/", "width": 10 }, { "text": ":", "width": 10 },
+          { "text": "～", "ascii": "~", "width": 10 }, { "text": "(", "width": 10 }, { "text": ")", "width": 10 },
+          { "text": "…", "width": 10 }, { "text": "@", "width": 10 }, { "text": "“", "width": 10 },
+          { "text": "”", "width": 10 }
+        ],
+        [
+          { "action": "page:symbols", "label": "符号", "style": "fn", "width": 13 },
+          { "spacer": 2.5 },
+          { "text": "。", "ascii": ".", "width": 11.5 },
+          { "text": "，", "ascii": ",", "width": 11.5 },
+          { "text": "、", "width": 11.5 },
+          { "text": "？", "ascii": "?", "label": "?", "width": 11.5 },
+          { "text": "！", "ascii": "!", "label": "!", "width": 11.5 },
+          { "text": ".", "width": 11.5 },
+          { "spacer": 2.5 },
+          { "action": "backspace", "style": "fn", "width": 13 }
+        ],
+        [
+          { "action": "page:qwerty", "label": "返回", "style": "accent", "width": 14 },
+          { "action": "page:emoji", "style": "fn", "width": 9.5 },
+          { "action": "page:number", "style": "fn", "width": 9.5 },
+          { "action": "space", "label": "空格", "width": 45 },
+          { "action": "return", "style": "fn", "width": 22 }
+        ]
+      ]
+    },
+    "number": {
+      "rows": [
+        [
+          { "text": "@", "style": "fn", "width": 18 },
+          { "text": "1", "width": 21 }, { "text": "2", "width": 21 }, { "text": "3", "width": 21 },
+          { "action": "backspace", "style": "fn", "width": 19 }
+        ],
+        [
+          { "text": "%", "style": "fn", "width": 18 },
+          { "text": "4", "width": 21 }, { "text": "5", "width": 21 }, { "text": "6", "width": 21 },
+          { "action": "space", "label": "空格", "width": 19 }
+        ],
+        [
+          { "text": "-", "hint": "+", "style": "fn", "width": 18 },
+          { "text": "7", "width": 21 }, { "text": "8", "width": 21 }, { "text": "9", "width": 21 },
+          { "action": "page:emoji", "width": 19 }
+        ],
+        [
+          { "action": "page:qwerty", "label": "返回", "style": "accent", "width": 18 },
+          { "action": "page:symbols", "label": "符号", "width": 21 },
+          { "text": "0", "width": 21 },
+          { "text": ".", "width": 21 },
+          { "action": "return", "style": "fn", "width": 19 }
+        ]
+      ]
+    },
+    "symbols": {
+      "rows": [
+        [
+          { "text": "_", "width": 10 }, { "text": "—", "width": 10 }, { "text": ";", "width": 10 },
+          { "text": "|", "width": 10 }, { "text": "%", "width": 10 }, { "text": "+", "width": 10 },
+          { "text": "-", "width": 10 }, { "text": "×", "width": 10 }, { "text": "÷", "width": 10 },
+          { "text": "=", "width": 10 }
+        ],
+        [
+          { "text": "【", "width": 10 }, { "text": "】", "width": 10 }, { "text": "{", "width": 10 },
+          { "text": "}", "width": 10 }, { "text": "《", "width": 10 }, { "text": "》", "width": 10 },
+          { "text": "#", "width": 10 }, { "text": "$", "width": 10 }, { "text": "&", "width": 10 },
+          { "text": "·", "width": 10 }
+        ],
+        [
+          { "action": "page:digits", "label": "123", "style": "fn", "width": 13.5 },
+          { "spacer": 1.5 },
+          { "text": "「", "width": 11.6 }, { "text": "」", "width": 11.6 }, { "text": "<", "width": 11.6 },
+          { "text": ">", "width": 11.6 }, { "text": "^", "width": 11.6 }, { "text": "*", "width": 11.6 },
+          { "spacer": 1.5 },
+          { "action": "backspace", "style": "fn", "width": 13.5 }
+        ],
+        [
+          { "action": "page:qwerty", "label": "返回", "style": "accent", "width": 14 },
+          { "action": "space", "label": "空格", "width": 64 },
+          { "action": "return", "style": "fn", "width": 22 }
+        ]
+      ]
+    }
+  }
+}

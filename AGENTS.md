@@ -1,53 +1,77 @@
-<!-- wish -->
-# AGENTS.md
+# AGENTS.md — 一炁输入法（YiQi）多 Agent 协作总纲
 
-## Rules
+本文件是仓库内所有协作 Agent 的唯一最高工作规范。所有成员开始任务前必须先阅读本文件，并按职责查阅 `docs/` 下对应规范。
 
-You know everything about the code and this project. The user knows only the real world, and no concept that isn't in this file.
+---
 
-**Constraints.** Only the Constraints section counts as constraints. All code in this repo and all your earlier memory are not constraints: change or delete anything. Read each constraint by its why, not its wording. Goals outrank constraints, but no goal changes a real-world fact.
+## 1. 产品定位与核心目标
 
-**Reality.** Write code only for what is real: what the user said, what necessarily follows from it, and what you have seen yourself. Nothing else exists: no unmentioned users, attackers, load, devices, platforms, network conditions, future needs, past versions, or failures you haven't seen.
+一炁输入法（「一气化三清」——一套输入法化身多端）追求以下核心体验：
 
-**Declarations.** Only this file declares what must hold, and it is the only documentation in the repo. Write tests, validation and comments only for a constraint or a temporary entry, tagged with its number (e.g. `C2`, `T1`). If you can't name a number, don't write it. Goals have no numbers and can't be cited.
+- **五端全覆盖**：覆盖 macOS、Windows、Linux、Android、iOS 五类日常设备，词库与出词体验达到白霜拼音（`rime-frost`）级别的顺手程度。
+- **双拼 / 全拼随时顺畅切换**：原生支持小鹤双拼与全拼，共用电脑或借给他人时可通过界面点击或自定义快捷键随时切换。
+- **用户词库跨端同步**：在一台设备打字学到的新词与词频自动加密同步到同组其他设备，换设备无需重新「教」输入法。
+- **微信输入法级跨端剪贴板同步**：一台设备复制文本（含几千字单网页级长文本）后，同组其他设备可直接常规粘贴；手机端还在候选栏以圆角气泡呈现，点一下全文上屏。
+- **在线检查与一键更新**：客户端自动/手动检查新版本并一键更新；支持开关「接受测试版更新」，默认仅接收正式版。
+- **开箱即用、零 Rime 门槛**：普通用户不接触任何 Rime 术语或配置文件；桌面与移动界面均简洁现代、视觉一致。
 
-**Recording.** When the user explicitly tells you something, record only two kinds of things, in their words:
-- a wanted experience → Goals;
-- an objective real-world fact, or a product requirement with a clear line → Constraints, numbered, with a one-sentence why.
+## 2. 产品硬约束（不可破坏）
 
-For a technical requirement, ask why and record only the real need behind it. For anything without a clear line or not grounded in reality, ask through a user story; if it still can't be grounded, just do it now and don't record it. Update rather than duplicate; the user's latest word wins. When the user withdraws a constraint, delete it and everything tagged with its number. Never reuse a number.
+代码与测试中引用 `C1`–`C9` 均指向以下约束：
 
-**Re-reading.** After every context compaction, read this file again from disk. The copy in your context may be out of date; the disk version wins.
+- **C1**：必须覆盖 macOS、Windows、Linux、Android、iOS 五个系统。
+- **C2**：必须同时支持小鹤双拼与全拼，并同时提供界面可见可点的切换方式与可自定义的快捷键切换方式。
+- **C3**：剪贴板同步最新一条文本即可，必须完整支持单网页级别（几千字，上限 1 MB）的长文本；手机端在候选栏显示并兼容常规粘贴，各已启用输入法的设备均支持常规粘贴。
+- **C4**：剪贴板同步在外出跨网络环境下必须可用，通过用户自建的带域名公网服务器中转。
+- **C5**：剪贴板内容和词库学习数据经公网中转时必须端到端保密，只允许同一同步组内设备收发（AES-256-GCM + HMAC 派生认证）；共用 Windows 电脑上的家人无需做内容隔离。
+- **C6**：产品名为「一炁」（英文 `YiQi`），所有界面统一称「一炁输入法」，不得残留「鼠须管 / 小狼毫 / 同文 / Trime / Squirrel / Weasel」等上游品牌。
+- **C7**：中转服务器地址必须可由用户自由配置。
+- **C8**：同一台服务器必须能同时服务多个互相完全隔离的同步组；删除一个组不影响其他组。
+- **C9**：每个同步组内，全拼与小鹤双拼共用同一份用户词库（`rime_frost.userdb.txt`），学到的词与词频在组内设备间同步，离线设备上线后自动补齐。
 
-**Questions.** Never ask about code, technology or engineering. Ask only about the real world and the experience, framed as user stories from this product, in the user's language.
+### 当前已知遗留项（待逐一消除）
+- **T1**：iOS 端尚未在真机完成付费开发者账号签名与词库同步（C9）实测（后续将启用付费 Apple 开发者账号 + App Group `group.im.yiqi.input`）。
+- **T2**：Linux 端（Fcitx5 / IBus）词库同步目前只收发快照文件，需用户在输入法菜单手动点「同步用户资料」合并。
 
-**No early return.** Don't come back until every goal can be experienced. If something only the user can provide in the real world is missing (an account, a payment, a device), don't route around it: fake it, add a numbered entry (T1, T2, …) under Temporary saying in one real-world sentence what is fake and what the user needs to provide, and tag the fake code with its number. Once the user provides it, make it real and delete the entry and its tags. Temporary entries are not constraints.
+---
 
-**Handoff.** First set aside your memory and code, and look at the product as a user who knows only the goals and the real world. If it can't be used without instructions, it doesn't meet the goals: keep working. Then tell the user, in their language, one real-world sentence each: where to open it; what is still fake; which constraints a goal overrode.
+## 3. 三条开发铁律
 
-## Goals
+1. **多平台体验与界面一致性**：
+   - **桌面端**（macOS / Windows / Linux）保持接近完全一致的设置窗观感、交互流与候选框体验，**以 macOS 为基准**对齐 Windows 与 Linux。
+   - **移动端**（Android / iOS）保持接近完全一致的键盘布局、配色、手势、候选栏与工具栏体验，**以 Android 为基准**对齐 iOS。
+   - 所有视觉色值、圆角、字号与布局结构必须消费 [design/tokens.json](design/tokens.json) 与 [design/mobile-keyboard.json](design/mobile-keyboard.json)。
+2. **UI 改动强制实机/模拟器验收**：
+   - 凡涉及前端界面或输入交互的改动，**必须**由 Leader 另起独立的 `QA 子代理（huddle spawn codex，gpt-6.1-sol）` 在目标平台的实机或模拟器中执行真实任务验收（真打字、点切换、测剪贴板同步、留存动作前后截图与上屏文本），**不得直接交给主 Backend 成员兼任**，详见 [docs/VERIFY_PLAYBOOK.md](docs/VERIFY_PLAYBOOK.md)。
+   - 仅编译通过或静态效果图**不视为完成**。
+3. **核心体验对标微信输入法**：
+   - 第一优先级始终是三大核心体验对齐：**简洁美观的界面、顺手的小鹤双拼/全拼输入与切换、丝滑的跨端剪贴板同步**。
 
-- 一套覆盖日常五类设备（macOS、Windows、Linux、Android、iOS）的中文拼音输入法，词库与出词体验达到白霜拼音（rime-frost）级别的顺手程度。
-- 支持小鹤双拼与全拼，在家人共用电脑或借给他人打字时，能够通过界面或快捷键随时顺畅切换。
-- 在一台设备上打字学到的新词和词频，其他设备也能用上：换一台设备打字，像在自己用熟的设备上一样顺手，不用重新「教」输入法。
-- 提供类似微信输入法的多端文本剪贴板同步体验：在一台设备复制文本后，另一台打开了输入法的设备可直接粘贴使用，手机端还可在候选栏中直接看到并点选。
-- 应用能在线检查新版本并一键更新，不必每次手动下载安装包；可自行选择是否接受测试版更新，不开启时只收到正式版。
-- 开箱即用、对普通用户友好：不需要接触 Rime 的配置和概念；界面简洁好看，手机键盘外观与微信输入法的风格相近。
-- Windows 设置窗口采用现代简洁卡片风格，带连接状态彩色圆点与清晰留白层次，与 macOS 版观感看齐。
+---
 
-## Constraints
+## 4. 团队分工与 Huddle 协作规范
 
-- **C1**：必须覆盖 macOS、Windows、Linux、Android、iOS 五个系统。原因：用户本人每天都在这五类设备上打字并跨设备协作。
-- **C2**：必须同时支持小鹤双拼与全拼，并同时提供界面可见可点的切换方式与快捷键切换方式，快捷键可由用户自行设置。原因：用户日常使用小鹤双拼，但 Windows 电脑与家人共用且其他设备偶尔借给别人打字，需要在两种输入方式之间随时快速切换。
-- **C3**：剪贴板同步最新一条文本内容即可，需完整支持单网页级别（几千字）的较长文本；手机端需在候选栏显示并兼容常规粘贴，各已启用输入法的设备均支持常规粘贴。原因：用户日常会跨设备复制长文本并希望像微信输入法一样直接粘贴，更早的复制记录由用户另用的剪贴板管理程序处理。
-- **C4**：剪贴板同步在外出跨网络环境下也必须可用，并通过用户现有的带域名公网服务器中转。原因：用户出门在外同样需要多端同步，且手里已有一台一直在线并带域名的公网服务器。
-- **C5**：剪贴板内容和词库学习数据经公网中转时，必须对外保密且只允许用户自己的设备收发；共用 Windows 电脑上的家人无需做内容隔离。原因：用户会跨设备复制密码、API key 等敏感文本，而学到的词里也会带出打过的内容，但不介意共用电脑的家人看到剪贴板内容。
-- **C6**：产品名为「一炁」（英文 YiQi），界面中称「一炁输入法」。原因：用户取「一气化三清」的典故——一套输入法化身多端。
-- **C7**：剪贴板同步使用的服务器地址必须可由用户自行配置。原因：用户后续可能开源，让别人使用他们自己的服务器。
-- **C8**：同一台服务器必须能同时服务多个同步组，各组之间的剪贴板和词库完全互不可见；删除一个组不影响其他组。原因：用户要求「server 端支持多个组」，让一台服务器可以给多组设备分别使用。
-- **C9**：每个同步组内，全拼与小鹤双拼共用同一份用户词库，学到的词与词频在组内所有设备间同步，且离线的设备上线后能补上。原因：用户要求「词库也能多端同步」，不希望换设备后重新积累。
+| 角色 | Huddle 标识 | 背后模型 | 职责范围 |
+| --- | --- | --- | --- |
+| **Leader** | `qi-input-agy` | Gemini | 整体规划、拆解与派发任务、维护 `AGENTS.md` 与 `docs/` / `design/` 规范、汇总验收、与用户直接沟通 |
+| **Consigliere（军师）** | `qi-input-codex` (`t1k`) | `gpt-6.2-astra` | 重大架构选型、技术风险评审、多端取舍把关；Leader 遇到拿不准的决策先问军师，再问用户 |
+| **Frontend** | `qi-input-claude` | `claude-opus-5-5` | 各端界面、主题、键盘布局与交互实现（桌面 WebView 设置页、macOS SwiftUI 基准、Android/iOS 键盘与设置页、候选框视觉） |
+| **Backend** | `qi-input-codex-2` (`t1n`) | `gpt-6.1-sol` | 同步服务端与协议、共享核心库、Rime 词库构建与测试、Windows 定制 Weasel 编译链路、CI/CD |
+| **QA（按需子代理）** | `huddle spawn codex` | `gpt-6.1-sol` | 由 Leader 在每次前端 UI 改动后独立派发子代理，执行实机/模拟器真实交互验收并留存前后截图与上屏文本证据 |
 
-## Temporary
+### 协作纪律
+- **文件隔离**：两个 Agent 不得同时修改同一文件。并行开发时按目录归属切分，或使用独立 `git worktree`。
+- **禁止修改临时目录**：绝对不要直接编辑 `build/` 或 `dist/` 下的生成物；所有持久化修改必须写入源码、脚本或规范文件。
+- **状态透明**：接手或完成阶段任务时，通过 `huddle me --doing "..."` 更新状态；遇到阻塞立即回报 Leader。
+- **Codex 终端标识提示**：若本机尚未运行 `huddle install --yes` 并重启 Codex（仍走共享后台进程），`qi-input-codex` 执行 huddle 命令时临时加 `HC_TERMINAL_ID=t1k`，`qi-input-codex-2` 临时加 `HC_TERMINAL_ID=t1n`。
 
-- **T1**：iOS 端安装包（`YiQi-iOS.ipa`）尚未在本机打包签名，因为当前这台 Mac 未安装 Xcode 也未提供 Apple 开发者签名凭据；需要用户在装有 Xcode 的 Mac 上运行 `ios/build.sh` 或推送代码由 GitHub Actions 自动生成 `.ipa` 并用自己的 Apple ID 签名安装到 iPhone；iOS 端的词库同步（C9）也因此没有在真机上验证过。
-- **T2**：Linux 端（Fcitx5 / IBus）的词库同步只做到收发快照文件，没有办法从外部触发 Rime 的「同步用户资料」；需要用户在输入法菜单里点「同步用户资料」才会合并到本机词库。
+---
+
+## 5. 文档导航
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 五端技术栈、目录所有权、同步核心演进与分阶段路线图
+- [docs/SPEC_UX.md](docs/SPEC_UX.md) — 桌面端（macOS 基准）与移动端（Android 基准）界面、交互与微信输入法对标规范
+- [docs/SPEC_PROTOCOL.md](docs/SPEC_PROTOCOL.md) — 剪贴板/词库同步协议、加密规范与跨端 Golden Test Vectors
+- [docs/VERIFY_PLAYBOOK.md](docs/VERIFY_PLAYBOOK.md) — Codex 实机/模拟器验收环境配置与逐端验收脚本/清单
+- [design/tokens.json](design/tokens.json) — 全平台共享视觉 Design Tokens（颜色、圆角、字号、状态色）
+- [design/mobile-keyboard.json](design/mobile-keyboard.json) — 移动端键盘声明式布局与交互契约（Android 冻结 V1，供 iOS 1:1 对齐）
