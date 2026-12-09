@@ -33,11 +33,11 @@ struct QiKey {
     }
 
     var pairCode: String {
-        var c = URLComponents()
-        c.scheme = "qi"
-        c.host = "pair"
-        c.queryItems = [URLQueryItem(name: "s", value: server.absoluteString), URLQueryItem(name: "k", value: raw.base64URL)]
-        return c.string!
+        // C5, C7: Canonical percent escaping matches Go net/url.QueryEscape.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+        let serverValue = server.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)!
+            .replacingOccurrences(of: "%20", with: "+")
+        return "qi://pair?s=\(serverValue)&k=\(raw.base64URL)"
     }
 
     var verifier: String { Data(SHA256.hash(data: Data(authToken.utf8))).base64URL }
@@ -54,10 +54,15 @@ struct QiKey {
         return try AES.GCM.seal(plain, using: encKey).combined!.base64EncodedString()
     }
 
+    // C9: Base64 前的 nonce + gzip 密文 + tag 上限，与 Go/Kotlin 一致。
+    static let maxDict = 2560 << 10
+
     // C9: 词库快照：压缩后加密，附加认证数据 "dict" 与剪贴板内容区分
     func sealDict(_ text: Data) throws -> String {
         let box = try AES.GCM.seal(try Gzip.compress(text), using: encKey, authenticating: Data("dict".utf8))
-        return box.combined!.base64EncodedString()
+        let combined = box.combined!
+        guard combined.count <= Self.maxDict else { throw CocoaError(.fileWriteOutOfSpace) }
+        return combined.base64EncodedString()
     }
 
     func openDict(_ d: String) throws -> Data {

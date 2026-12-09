@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -171,14 +170,6 @@ func NewSetupCode(dataDir string, ttl time.Duration, name string) (string, error
 	// C5: 命令可能以 root 运行，文件需归服务进程（数据目录的所有者）可读
 	chownLike(dataDir, p)
 	return code, nil
-}
-
-func chownLike(ref, p string) {
-	if st, err := os.Stat(ref); err == nil {
-		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-			os.Chown(p, int(sys.Uid), int(sys.Gid))
-		}
-	}
 }
 
 // GroupInfo C8: 服务器上一个同步组的概况，供 list 命令显示。

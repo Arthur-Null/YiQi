@@ -1,0 +1,18 @@
+{
+  "boundary": {
+    "gzipLevel": 0,
+    "maxDict": 2621440,
+    "maxFrame": 4194304,
+    "nonceBytes": 12,
+    "pattern": "byte(index % 251)",
+    "plaintextBytes": 2621189,
+    "tagBytes": 16
+  },
+  "frame": {
+    "t": "dict",
+    "d": "AgICAgICAgICAgICuFA5HN54VhIeI/cxGXX2Fjh223O5hjqsLPrQbwg6LZ6lmnhZ8ytPEmxhEUgxj4w++jG9nIfVyYyofiGwMdo/Vxm+wkfbggFbKXLR+L4NJXoXdW+F4nIVyl/LZCqkvWjDRE1R4gF+wxtSAHXaB/6z3bGGx8whgtjTXwQCVXnA7+eMDGMdBViKAC0pt+yWXEteHgjBoQc0nfawPPMLar4UnUUWABTcDcMjq0X5PGZQJPIAexxL+NnHC0BEn/6K31X18/v7mkzKxwVyGeYUG+GDs7ct0Z406QpAfcWp8ScathKG",
+    "f": "phone"
+  },
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "text": "# Rime user dictionary\n#@/db_name\trime_frost\n#@/db_type\tuserdb\n#@/rime_version\t1.17.0\n#@/tick\t3\n#@/user_id\t15e2dd96-b2a1-4ef1-ab85-59dc87afa711\nni hao \t你好\tc=1 d=1 t=1\nyi qi \t一起\tc=1 d=1 t=3\nzhong guo \t中国\tc=1 d=1 t=2\n"
+}

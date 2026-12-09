@@ -1,0 +1,9 @@
+# Rime user dictionary
+#@/db_name	rime_frost
+#@/db_type	userdb
+#@/rime_version	1.17.0
+#@/tick	3
+#@/user_id	15e2dd96-b2a1-4ef1-ab85-59dc87afa711
+ni hao 	你好	c=1 d=1 t=1
+yi qi 	一起	c=1 d=1 t=3
+zhong guo 	中国	c=1 d=1 t=2

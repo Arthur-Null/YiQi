@@ -69,8 +69,8 @@ type Frame struct {
 	F string `json:"f,omitempty"`
 }
 
-// MaxDict C9: 单台设备的词库快照压缩后的上限（含加密与编码开销，须小于 MaxFrame）。
-const MaxDict = 3 << 20
+// MaxDict C9: 单设备词库快照密文上限（nonce + gzip 密文 + tag；Base64 编码前）。
+const MaxDict = 2560 << 10
 
 // SealDict C9: 词库快照（Rime 导出的 *.userdb.txt）压缩后加密；F 为发出快照的设备，服务器按它保存每台设备最新一份。
 func (k Key) SealDict(from string, text []byte) (Frame, error) {

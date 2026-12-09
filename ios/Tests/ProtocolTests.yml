@@ -1,0 +1,30 @@
+# C3, C5, C7, C9: Run the protocol suite without building or modifying any UI target.
+name: YiQiProtocol
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  YiQiProtocolTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: .
+        excludes: [ProtocolTests.yml]
+      - path: ../Shared
+        excludes: [QiRimeEngine.swift, QiRimeBridge.h]
+      - path: ../../tests/vectors
+        excludes: [generate.go]
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: im.yiqi.protocol.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  YiQiProtocolTests:
+    build:
+      targets:
+        YiQiProtocolTests: [test]
+    test:
+      targets: [YiQiProtocolTests]

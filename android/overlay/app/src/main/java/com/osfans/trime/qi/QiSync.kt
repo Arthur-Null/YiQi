@@ -34,6 +34,9 @@ import javax.crypto.spec.SecretKeySpec
 // C5: 与 sync/protocol 相同：配对密钥派生认证令牌与内容密钥，内容用 AES-GCM 加密后才离开手机。
 class QiKey(val server: String, val raw: ByteArray) {
     companion object {
+        // C9: Base64 前的 nonce + gzip 密文 + tag 上限。
+        const val MAX_DICT = 2560 shl 10
+
         fun parse(code: String): QiKey? {
             val uri = runCatching { Uri.parse(code.trim()) }.getOrNull() ?: return null
             if (uri.scheme != "qi" || uri.host != "pair") return null
@@ -89,7 +92,9 @@ class QiKey(val server: String, val raw: ByteArray) {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, encKey, GCMParameterSpec(128, nonce))
         c.updateAAD("dict".toByteArray())
-        return Base64.encodeToString(nonce + c.doFinal(zipped.toByteArray()), Base64.NO_WRAP)
+        val sealed = nonce + c.doFinal(zipped.toByteArray())
+        require(sealed.size <= MAX_DICT) { "dict too large: ${sealed.size}" }
+        return Base64.encodeToString(sealed, Base64.NO_WRAP)
     }
 
     fun openDict(d: String): ByteArray {
@@ -312,7 +317,8 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
                 val text = QiDict.ownSnapshot() ?: continue
                 val fp = QiDict.fingerprint(text)
                 if (fp != dictSent && gen == generation) {
-                    val frame = JSONObject().put("t", "dict").put("f", deviceId).put("d", key?.sealDict(text) ?: continue)
+                    val sealed = runCatching { key?.sealDict(text) }.getOrNull() ?: continue
+                    val frame = JSONObject().put("t", "dict").put("f", deviceId).put("d", sealed)
                     if (socket?.send(frame.toString()) == true) dictSent = fp
                 }
             }

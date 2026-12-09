@@ -1,0 +1,7 @@
+{
+  "authToken": "mJs_gRcpNDD0_tbweAhx2OdqgCtfyR44YnC-AilyqUg",
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "pairCode": "qi://pair?s=wss%3A%2F%2Fsync.example.com%2Fv1%2Fws\u0026k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "server": "wss://sync.example.com/v1/ws",
+  "verifier": "uaBI2a-srOB2jeWPbM3q3SaRzpjxXz2XmB0nrgQDgR4"
+}
