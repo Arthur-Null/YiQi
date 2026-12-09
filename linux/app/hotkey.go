@@ -38,36 +38,77 @@ var linuxKeys = map[string]keySpec{
 	"Tab":   {"Tab", "", "Tab"}, "ISO_Left_Tab": {"Tab", "", "Tab"},
 }
 
+// domCodeKeys 把设置页上报的物理键位 KeyboardEvent.code 映射到上面的 X11 keysym 键表，不受 Shift 与键盘布局影响。
+var domCodeKeys = map[string]string{
+	"Backquote": "grave", "Minus": "minus", "Equal": "equal",
+	"BracketLeft": "bracketleft", "BracketRight": "bracketright", "Backslash": "backslash",
+	"Semicolon": "semicolon", "Quote": "apostrophe", "Comma": "comma", "Period": "period", "Slash": "slash",
+	"Space": "space", "Tab": "Tab",
+}
+
+const hotkeyRule = "快捷键需包含 Ctrl 或 Alt（F1–F12 可单独使用）。"
+
 // HotkeyFromKeysym C2: 将 X11/GDK keysym 与修饰键转为 Rime 快捷键写法；必须含 Ctrl 或 Alt（F1–F12 除外）。
 func HotkeyFromKeysym(sym string, ctrl, alt, shift bool) (client.Hotkey, bool) {
+	spec, isF, ok := specForKeysym(sym)
+	if !ok || (!ctrl && !alt && !isF) {
+		return client.Hotkey{}, false
+	}
+	return buildHotkey(spec, ctrl, alt, shift, false), true
+}
+
+// HotkeyFromCode C2: 将设置页录制到的 KeyboardEvent.code（KeyA、Digit1、F5、Numpad3、Backquote…）与修饰键转为 Rime 快捷键。
+// 失败时返回给用户看的原因。
+func HotkeyFromCode(code string, ctrl, alt, shift, meta bool) (client.Hotkey, string) {
 	var spec keySpec
 	isF := false
-	if len(sym) == 1 && ((sym[0] >= 'a' && sym[0] <= 'z') || (sym[0] >= 'A' && sym[0] <= 'Z')) {
-		low := strings.ToLower(sym)
-		spec = keySpec{base: low, label: strings.ToUpper(low)}
-	} else if len(sym) >= 2 && sym[0] == 'F' {
-		validF := true
-		for _, ch := range sym[1:] {
-			if ch < '0' || ch > '9' {
-				validF = false
-				break
-			}
-		}
-		if validF {
-			spec = keySpec{base: sym, label: sym}
-			isF = true
+	switch {
+	case len(code) == 4 && strings.HasPrefix(code, "Key") && code[3] >= 'A' && code[3] <= 'Z':
+		low := strings.ToLower(code[3:])
+		spec = keySpec{base: low, label: code[3:]}
+	case len(code) == 6 && strings.HasPrefix(code, "Digit") && code[5] >= '0' && code[5] <= '9':
+		spec = linuxKeys[code[5:]]
+	case len(code) == 7 && strings.HasPrefix(code, "Numpad") && code[6] >= '0' && code[6] <= '9':
+		spec = keySpec{base: "KP_" + code[6:], label: "Num " + code[6:]}
+	default:
+		if sym, ok := domCodeKeys[code]; ok {
+			spec = linuxKeys[sym]
+		} else if s, f, ok := specForKeysym(code); ok && f {
+			spec, isF = s, true
 		}
 	}
 	if spec.base == "" {
-		var ok bool
-		spec, ok = linuxKeys[sym]
-		if !ok {
-			return client.Hotkey{}, false
+		return client.Hotkey{}, "暂不支持这个按键，请换一个组合。"
+	}
+	if !ctrl && !alt && !meta && !isF {
+		return client.Hotkey{}, hotkeyRule
+	}
+	return buildHotkey(spec, ctrl, alt, shift, meta), ""
+}
+
+func specForKeysym(sym string) (keySpec, bool, bool) {
+	if len(sym) == 1 && ((sym[0] >= 'a' && sym[0] <= 'z') || (sym[0] >= 'A' && sym[0] <= 'Z')) {
+		low := strings.ToLower(sym)
+		return keySpec{base: low, label: strings.ToUpper(low)}, false, true
+	}
+	if len(sym) >= 2 && len(sym) <= 3 && sym[0] == 'F' {
+		n := 0
+		for _, ch := range sym[1:] {
+			if ch < '0' || ch > '9' {
+				n = -1
+				break
+			}
+			n = n*10 + int(ch-'0')
+		}
+		if n >= 1 && n <= 24 {
+			return keySpec{base: sym, label: sym}, true, true
 		}
 	}
-	if !ctrl && !alt && !isF {
-		return client.Hotkey{}, false
-	}
+	spec, ok := linuxKeys[sym]
+	return spec, false, ok
+}
+
+func buildHotkey(spec keySpec, ctrl, alt, shift, meta bool) client.Hotkey {
 	var mods, labels []string
 	if ctrl {
 		mods = append(mods, "Control")
@@ -81,10 +122,14 @@ func HotkeyFromKeysym(sym string, ctrl, alt, shift bool) (client.Hotkey, bool) {
 		mods = append(mods, "Shift")
 		labels = append(labels, "Shift")
 	}
+	if meta {
+		mods = append(mods, "Super")
+		labels = append(labels, "Super")
+	}
 	labels = append(labels, spec.label)
 	rime := []string{strings.Join(append(append([]string{}, mods...), spec.base), "+")}
 	if shift && spec.shifted != "" {
 		rime = append(rime, strings.Join(append(append([]string{}, mods...), spec.shifted), "+"))
 	}
-	return client.Hotkey{Label: strings.Join(labels, " + "), Rime: rime}, true
+	return client.Hotkey{Label: strings.Join(labels, " + "), Rime: rime}
 }

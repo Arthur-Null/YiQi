@@ -32,6 +32,12 @@ install -m 644 "$SRC/icons/yiqi.svg" "$ICON_DIR/yiqi.svg"
 sed "s|^Exec=yiqi|Exec=$BIN_DIR/yiqi|" "$SRC/yiqi.desktop" > "$APP_DIR/yiqi.desktop"
 sed "s|^Exec=yiqi|Exec=$BIN_DIR/yiqi|" "$SRC/yiqi-autostart.desktop" > "$AUTO_DIR/yiqi.desktop"
 
+# 共享设置页（yiqi-ui 在 ~/.local/bin/../share/yiqi/desktop-ui 找到它；缺失时用打进二进制的同一份页面兜底）
+if [ -d "$SRC/desktop-ui" ]; then
+  mkdir -p "$DATA_DIR/desktop-ui"
+  rsync -a --delete "$SRC/desktop-ui/" "$DATA_DIR/desktop-ui/"
+fi
+
 # 安装雾凇词库与一炁补丁（保留用户 *.custom.yaml 与用户词典）
 rsync -a --exclude '*.custom.yaml' --exclude 'user.yaml' --exclude 'installation.yaml' \
   --exclude 'qi_schema.txt' --exclude 'qi_hotkey.txt' --exclude '*.userdb' \

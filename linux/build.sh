@@ -39,12 +39,43 @@ fi
     go build -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/bin/yiqi" .
 )
 
-# 3. 在 Linux 上编译原生 GTK3 设置窗口与托盘程序（yiqi-ui）
-if [ "$(uname -s)" = "Linux" ] && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk+-3.0; then
-  cc -O2 -Wall -Wextra $(pkg-config --cflags gtk+-3.0) "$ROOT/linux/ui/yiqi-ui.c" $(pkg-config --libs gtk+-3.0) -o "$STAGE/bin/yiqi-ui"
+# 3. 在 Linux 上编译设置窗口与托盘程序（yiqi-ui：GTK3 + WebKitGTK 承载共享设置页 desktop-ui，ADR-001）
+#    WebKitGTK 优先 4.1（libsoup3），没有时退回 4.0；desktop-ui 同时打进二进制（GResource）作兜底。
+if [ "$(uname -s)" = "Linux" ]; then
+  WEBKIT_PKG=""
+  for p in webkit2gtk-4.1 webkit2gtk-4.0; do
+    if pkg-config --exists "$p" 2>/dev/null; then WEBKIT_PKG="$p"; break; fi
+  done
+  if ! pkg-config --exists gtk+-3.0 2>/dev/null || [ -z "$WEBKIT_PKG" ]; then
+    echo "缺少 GTK3 或 WebKitGTK 开发包，无法编译设置窗口 yiqi-ui。" >&2
+    echo "Debian/Ubuntu：sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev（旧发行版用 libwebkit2gtk-4.0-dev）" >&2
+    exit 1
+  fi
+  UI_SRC=("$ROOT/linux/ui/yiqi-ui.c")
+  UI_DEFS=()
+  if command -v glib-compile-resources >/dev/null 2>&1; then
+    RES="$B/ui-res"
+    mkdir -p "$RES"
+    {
+      echo '<?xml version="1.0" encoding="UTF-8"?>'
+      echo '<gresources><gresource prefix="/im/yiqi/desktop-ui">'
+      (cd "$ROOT/desktop-ui" && find . -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.png' \) | sed 's|^\./||' | sort) |
+        while read -r f; do echo "  <file>$f</file>"; done
+      echo '</gresource></gresources>'
+    } > "$RES/desktop-ui.gresource.xml"
+    glib-compile-resources --sourcedir="$ROOT/desktop-ui" --generate-source --c-name yiqi_ui \
+      --target="$RES/desktop-ui-res.c" "$RES/desktop-ui.gresource.xml"
+    UI_SRC+=("$RES/desktop-ui-res.c")
+    UI_DEFS+=(-DYIQI_EMBED_UI)
+  fi
+  cc -O2 -Wall -Wextra "${UI_DEFS[@]}" $(pkg-config --cflags gtk+-3.0 "$WEBKIT_PKG") "${UI_SRC[@]}" \
+    $(pkg-config --libs gtk+-3.0 "$WEBKIT_PKG") -o "$STAGE/bin/yiqi-ui"
 fi
 
 cp "$ROOT/linux/icons/yiqi.svg" "$STAGE/icons/"
+# 共享设置页（yiqi-ui 会在 bin/../desktop-ui 与 ../share/yiqi/desktop-ui 找它）
+mkdir -p "$STAGE/desktop-ui"
+rsync -a --exclude '*.md' "$ROOT/desktop-ui/" "$STAGE/desktop-ui/"
 rsync -a "$ROOT/linux/themes/" "$STAGE/themes/"
 cp "$ROOT/linux/yiqi.desktop" "$ROOT/linux/yiqi-autostart.desktop" "$ROOT/linux/install.sh" "$STAGE/"
 chmod +x "$STAGE/install.sh"
@@ -67,6 +98,7 @@ if command -v dpkg-deb >/dev/null 2>&1 && [ -f "$STAGE/bin/yiqi-ui" ]; then
   install -m 644 "$ROOT/linux/yiqi.desktop" "$DEB/usr/share/applications/yiqi.desktop"
   install -m 644 "$ROOT/linux/yiqi-autostart.desktop" "$DEB/etc/xdg/autostart/yiqi.desktop"
   rsync -a "$STAGE/rime-data/" "$DEB/usr/share/yiqi/rime-data/"
+  rsync -a "$STAGE/desktop-ui/" "$DEB/usr/share/yiqi/desktop-ui/"
   rsync -a "$STAGE/themes/" "$DEB/usr/share/fcitx5/themes/"
   cat > "$DEB/DEBIAN/control" <<CTL
 Package: yiqi-input
@@ -74,7 +106,7 @@ Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
-Depends: libgtk-3-0, fcitx5-rime | ibus-rime
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, fcitx5-rime | ibus-rime
 Recommends: librime-plugin-lua, wl-clipboard | xclip
 Maintainer: YiQi <yiqi@example.com>
 Description: 一炁输入法（小鹤双拼 / 全拼 + 跨设备剪贴板同步）

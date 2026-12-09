@@ -1,8 +1,11 @@
-// C1, C2, C3, C5, C6, C7: Linux 原生 GTK3 设置窗口与系统托盘（StatusNotifierItem + DBusMenu），通过本地 socket 与 yiqi 守护进程通信。
+// C1, C2, C3, C5, C6, C7: Linux 设置窗口与系统托盘（StatusNotifierItem + DBusMenu）。
+// 设置窗口是 WebKitGTK 承载的共享设置页 desktop-ui（ADR-001，契约见 desktop-ui/BRIDGE.md），
+// 页面动作原样转给 yiqi 守护进程（本地 socket，一行一个 JSON），守护进程回的快照再交给 window.yiqiRender。
+// JSON 一律用 WebKitGTK 自带的 JavaScriptCore 解析与序列化，不手工拼接或用 strstr 查找。
 #define _POSIX_C_SOURCE 200809L
 #include <gtk/gtk.h>
 #include <gio/gio.h>
-#include <gdk/gdkkeysyms.h>
+#include <webkit2/webkit2.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -10,120 +13,104 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 
-typedef struct {
-    char version[64];
-    char scheme[64];
-    char hotkey_label[128];
-    gboolean is_default_key;
-    char status[32];
-    char status_label[256];
-    char server_host[256];
-    gboolean paired;
-    char invite_code[32];
-    int invite_left;
-    char message[512];
-    gboolean busy;
-    char update_version[64];
-    char update_message[512];
-    gboolean beta;
-    char framework[32];
-} YiQiState;
+#define WINDOW_WIDTH 560
+#define DEFAULT_HEIGHT 640
+#define MIN_HEIGHT 200
+#define RPC_MAX (4 * 1024 * 1024)
 
-static YiQiState g_state;
 static GtkApplication *g_app = NULL;
 static GtkWidget *g_win = NULL;
-static gboolean g_recording = FALSE;
+static WebKitWebView *g_view = NULL;
+static JSCContext *g_jsc = NULL;
 static gboolean g_tray_mode = FALSE;
-static gboolean g_suppress_scheme = FALSE;
+static gboolean g_page_ready = FALSE;
+static int g_content_height = 0; // 页面内容高度（CSS 像素）
+static double g_zoom = 1.0;       // 1 个 CSS 像素对应多少 GTK 逻辑像素（系统放大 / DPI 缩放时大于 1）
+static guint g_poll_tick = 0;
+
+// 页面上已经渲染过的字段（key → JSON 文本），只把变化的字段发给页面，避免覆盖用户正在看的本地提示。
+static GHashTable *g_rendered = NULL;
+static char *g_theme = NULL; // "light" / "dark" / ""
+
+// 托盘菜单用到的少量状态
+static char *g_scheme = NULL;
+static char *g_update_version = NULL;
+static char *g_hotkey_label = NULL;
+
 static GDBusConnection *g_bus = NULL;
-static guint g_sni_reg = 0;
-static guint g_menu_reg = 0;
 static guint32 g_menu_rev = 1;
 
-static GtkWidget *w_upd_box, *w_upd_label, *w_upd_btn, *w_upd_msg;
-static GtkWidget *w_im_hint;
-static GtkWidget *w_btn_flypy, *w_btn_quanpin;
-static GtkWidget *w_hk_btn, *w_hk_reset;
-static GtkWidget *w_dot, *w_status_lbl, *w_host_lbl;
-static GtkWidget *w_paired_box, *w_invite_box, *w_unpaired_box;
-static GtkWidget *w_inv_host, *w_inv_code, *w_inv_timer;
-static GtkWidget *w_srv_entry, *w_code_entry, *w_btn_join, *w_btn_reg;
-static GtkWidget *w_msg_lbl;
-static GtkWidget *w_ver_lbl, *w_check_msg, *w_beta_chk;
+static void open_settings_window(void);
+static void emit_menu_updated(void);
 
-static void get_socket_path(char *buf, size_t len) {
-    const char *xdg = getenv("XDG_RUNTIME_DIR");
-    if (xdg && *xdg) {
-        snprintf(buf, len, "%s/yiqi.sock", xdg);
-    } else {
-        snprintf(buf, len, "/tmp/yiqi.sock");
+// ---------- JSON（JavaScriptCore） ----------
+
+static JSCValue *json_parse(const char *text) {
+    if (!text || !*text) return NULL;
+    JSCValue *v = jsc_value_new_from_json(g_jsc, text);
+    if (jsc_context_get_exception(g_jsc)) jsc_context_clear_exception(g_jsc);
+    if (v && !jsc_value_is_object(v)) {
+        g_object_unref(v);
+        return NULL;
     }
+    return v;
 }
 
-static void json_escape(const char *src, char *dst, size_t dst_len) {
-    size_t j = 0;
-    for (size_t i = 0; src && src[i] && j + 6 < dst_len; i++) {
-        unsigned char c = (unsigned char)src[i];
-        if (c == '"' || c == '\\') {
-            dst[j++] = '\\';
-            dst[j++] = (char)c;
-        } else if (c == '\n') {
-            dst[j++] = '\\';
-            dst[j++] = 'n';
-        } else if (c >= 0x20) {
-            dst[j++] = (char)c;
-        }
+static JSCValue *json_prop(JSCValue *obj, const char *key) {
+    JSCValue *v = jsc_value_object_get_property(obj, key);
+    if (v && (jsc_value_is_undefined(v) || jsc_value_is_null(v))) {
+        g_object_unref(v);
+        return NULL;
     }
-    dst[j] = '\0';
+    return v;
 }
 
-static gboolean json_get_str(const char *json, const char *key, char *out, size_t out_len) {
-    char pat[128];
-    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) {
-        out[0] = '\0';
-        return FALSE;
-    }
-    p += strlen(pat);
-    size_t j = 0;
-    while (*p && *p != '"' && j + 1 < out_len) {
-        if (*p == '\\' && p[1]) {
-            p++;
-            if (*p == 'n') out[j++] = '\n';
-            else out[j++] = *p;
-        } else {
-            out[j++] = *p;
-        }
-        p++;
-    }
-    out[j] = '\0';
+static char *json_str(JSCValue *obj, const char *key) {
+    JSCValue *v = json_prop(obj, key);
+    char *s = (v && jsc_value_is_string(v)) ? jsc_value_to_string(v) : g_strdup("");
+    if (v) g_object_unref(v);
+    return s;
+}
+
+static double json_num(JSCValue *obj, const char *key) {
+    JSCValue *v = json_prop(obj, key);
+    double d = (v && jsc_value_is_number(v)) ? jsc_value_to_double(v) : 0;
+    if (v) g_object_unref(v);
+    return d;
+}
+
+// 把一个字符串安全地编码成 JSON 字符串字面量
+static char *json_quote(const char *s) {
+    JSCValue *v = jsc_value_new_string(g_jsc, s ? s : "");
+    char *out = jsc_value_to_json(v, 0);
+    g_object_unref(v);
+    return out;
+}
+
+static gboolean set_str(char **slot, const char *value) {
+    if (g_strcmp0(*slot, value) == 0) return FALSE;
+    g_free(*slot);
+    *slot = g_strdup(value);
     return TRUE;
 }
 
-static gboolean json_get_bool(const char *json, const char *key) {
-    char pat[128];
-    snprintf(pat, sizeof(pat), "\"%s\":true", key);
-    return strstr(json, pat) != NULL;
+// ---------- 与守护进程通信 ----------
+
+static void get_socket_path(char *buf, size_t len) {
+    const char *xdg = g_getenv("XDG_RUNTIME_DIR");
+    if (xdg && *xdg) snprintf(buf, len, "%s/yiqi.sock", xdg);
+    else snprintf(buf, len, "%s/yiqi.sock", g_get_tmp_dir());
 }
 
-static int json_get_int(const char *json, const char *key) {
-    char pat[128];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
-    const char *p = strstr(json, pat);
-    if (!p) return 0;
-    return atoi(p + strlen(pat));
-}
-
-static gboolean rpc_call(const char *req_json) {
-    char path[104];
+// 发一行请求，返回守护进程回的一行 JSON（调用方 g_free），失败返回 NULL。
+static char *rpc_call(const char *req_json) {
+    char path[108];
     get_socket_path(path, sizeof(path));
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return FALSE;
+    if (fd < 0) return NULL;
 
-    struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+    struct timeval tv = { .tv_sec = 3, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -133,433 +120,596 @@ static gboolean rpc_call(const char *req_json) {
     snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         close(fd);
-        return FALSE;
+        return NULL;
     }
 
     size_t n = strlen(req_json);
-    if (write(fd, req_json, n) < 0 || write(fd, "\n", 1) < 0) {
+    if (write(fd, req_json, n) != (ssize_t)n || write(fd, "\n", 1) != 1) {
         close(fd);
-        return FALSE;
+        return NULL;
     }
 
-    char buf[8192];
-    size_t total = 0;
-    while (total + 1 < sizeof(buf)) {
-        ssize_t r = read(fd, buf + total, sizeof(buf) - 1 - total);
+    GString *buf = g_string_sized_new(4096);
+    char chunk[4096];
+    for (;;) {
+        ssize_t r = read(fd, chunk, sizeof(chunk));
         if (r <= 0) break;
-        total += (size_t)r;
-        if (memchr(buf, '\n', total)) break;
+        g_string_append_len(buf, chunk, r);
+        if (memchr(chunk, '\n', (size_t)r) || buf->len > RPC_MAX) break;
     }
     close(fd);
-    buf[total] = '\0';
-    if (total == 0) return FALSE;
-
-    json_get_str(buf, "version", g_state.version, sizeof(g_state.version));
-    json_get_str(buf, "scheme", g_state.scheme, sizeof(g_state.scheme));
-    json_get_str(buf, "label", g_state.hotkey_label, sizeof(g_state.hotkey_label));
-    g_state.is_default_key = json_get_bool(buf, "is_default_key");
-    json_get_str(buf, "status", g_state.status, sizeof(g_state.status));
-    json_get_str(buf, "status_label", g_state.status_label, sizeof(g_state.status_label));
-    json_get_str(buf, "server_host", g_state.server_host, sizeof(g_state.server_host));
-    g_state.paired = json_get_bool(buf, "paired");
-    json_get_str(buf, "invite_code", g_state.invite_code, sizeof(g_state.invite_code));
-    g_state.invite_left = json_get_int(buf, "invite_left");
-    json_get_str(buf, "message", g_state.message, sizeof(g_state.message));
-    g_state.busy = json_get_bool(buf, "busy");
-    json_get_str(buf, "update_version", g_state.update_version, sizeof(g_state.update_version));
-    json_get_str(buf, "update_message", g_state.update_message, sizeof(g_state.update_message));
-    g_state.beta = json_get_bool(buf, "beta");
-    json_get_str(buf, "framework", g_state.framework, sizeof(g_state.framework));
-    return TRUE;
+    char *nl = memchr(buf->str, '\n', buf->len);
+    if (nl) g_string_truncate(buf, (gsize)(nl - buf->str));
+    if (buf->len == 0) {
+        g_string_free(buf, TRUE);
+        return NULL;
+    }
+    return g_string_free(buf, FALSE);
 }
 
-static void refresh_ui(void);
-static void open_settings_window(void);
-
-static void emit_menu_updated(void) {
-    if (!g_bus) return;
-    g_menu_rev++;
-    g_dbus_connection_emit_signal(
-        g_bus, NULL, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated",
-        g_variant_new("(ui)", g_menu_rev, 0), NULL);
+static void rpc_simple(const char *cmd) {
+    char req[128];
+    snprintf(req, sizeof(req), "{\"cmd\":\"%s\"}", cmd);
+    g_free(rpc_call(req));
 }
 
-static void refresh_ui(void) {
-    if (!g_win) return;
+// ---------- 宿主 → 页面 ----------
 
-    gboolean has_upd = g_state.update_version[0] != '\0';
-    gtk_widget_set_visible(w_upd_box, has_upd);
-    if (has_upd) {
-        char t[256];
-        snprintf(t, sizeof(t), "有新版本 %s（当前 %s）", g_state.update_version, g_state.version);
-        gtk_label_set_text(GTK_LABEL(w_upd_label), t);
-        gtk_label_set_text(GTK_LABEL(w_upd_msg), g_state.update_message);
-        gtk_widget_set_visible(w_upd_msg, g_state.update_message[0] != '\0');
+static void run_js(const char *script) {
+    if (!g_view) return;
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    webkit_web_view_evaluate_javascript(g_view, script, -1, NULL, NULL, NULL, NULL, NULL);
+#else
+    webkit_web_view_run_javascript(g_view, script, NULL, NULL, NULL);
+#endif
+}
+
+static void render_patch(const char *patch_json) {
+    if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] render %s\n", patch_json);
+    char *js = g_strdup_printf("window.yiqiRender && window.yiqiRender(%s);", patch_json);
+    run_js(js);
+    g_free(js);
+}
+
+static void push_theme(void) {
+    if (!g_page_ready) return;
+    char *q = json_quote(g_theme ? g_theme : "");
+    char *patch = g_strdup_printf("{\"theme\":%s}", q);
+    render_patch(patch);
+    g_free(patch);
+    g_free(q);
+}
+
+// 处理守护进程回的快照：更新托盘状态；页面已就绪时把 ui 里变化的字段（及 force 指定的字段）发给页面。
+static void apply_state(const char *resp_text, const char *const *force) {
+    JSCValue *resp = json_parse(resp_text);
+    if (!resp) return;
+
+    char *scheme = json_str(resp, "scheme");
+    char *upd = json_str(resp, "update_version");
+    gboolean menu_changed = set_str(&g_scheme, scheme);
+    menu_changed |= set_str(&g_update_version, upd);
+    JSCValue *hk = json_prop(resp, "hotkey");
+    if (hk) {
+        char *label = json_str(hk, "label");
+        menu_changed |= set_str(&g_hotkey_label, label);
+        g_free(label);
+        g_object_unref(hk);
     }
+    g_free(scheme);
+    g_free(upd);
+    if (menu_changed) emit_menu_updated();
 
-    gtk_widget_set_visible(w_im_hint, g_state.framework[0] == '\0');
-
-    g_suppress_scheme = TRUE;
-    gboolean is_qp = strcmp(g_state.scheme, "rime_frost") == 0;
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w_btn_flypy), !is_qp);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w_btn_quanpin), is_qp);
-    g_suppress_scheme = FALSE;
-
-    if (g_recording) {
-        gtk_button_set_label(GTK_BUTTON(w_hk_btn), "请按下新的快捷键…（Esc 取消）");
-    } else {
-        gtk_button_set_label(GTK_BUTTON(w_hk_btn), g_state.hotkey_label[0] ? g_state.hotkey_label : "Ctrl + Shift + 1");
-    }
-    gtk_widget_set_visible(w_hk_reset, !g_recording && !g_state.is_default_key);
-
-    const char *color = "#E68A00";
-    if (strcmp(g_state.status, "connected") == 0) color = "#52B17F";
-    else if (strcmp(g_state.status, "unpaired") == 0) color = "#8E8E93";
-    char dot_markup[128];
-    snprintf(dot_markup, sizeof(dot_markup), "<span foreground=\"%s\">●</span>", color);
-    gtk_label_set_markup(GTK_LABEL(w_dot), dot_markup);
-    gtk_label_set_text(GTK_LABEL(w_status_lbl), g_state.status_label[0] ? g_state.status_label : "未配对");
-    if (g_state.server_host[0]) {
-        char hs[320];
-        snprintf(hs, sizeof(hs), "服务器：%s", g_state.server_host);
-        gtk_label_set_text(GTK_LABEL(w_host_lbl), hs);
-        gtk_widget_set_visible(w_host_lbl, TRUE);
-    } else {
-        gtk_widget_set_visible(w_host_lbl, FALSE);
-    }
-
-    gboolean inviting = g_state.paired && g_state.invite_code[0] != '\0';
-    gtk_widget_set_visible(w_paired_box, g_state.paired && !inviting);
-    gtk_widget_set_visible(w_invite_box, inviting);
-    gtk_widget_set_visible(w_unpaired_box, !g_state.paired);
-
-    if (inviting) {
-        char ih[320], ic[128], it[128];
-        snprintf(ih, sizeof(ih), "服务器地址  %s", g_state.server_host);
-        gtk_label_set_text(GTK_LABEL(w_inv_host), ih);
-        if (strlen(g_state.invite_code) == 6) {
-            snprintf(ic, sizeof(ic), "<span font_family=\"monospace\" size=\"xx-large\" weight=\"bold\">%.3s %.3s</span>",
-                     g_state.invite_code, g_state.invite_code + 3);
-            gtk_label_set_markup(GTK_LABEL(w_inv_code), ic);
+    JSCValue *ui = json_prop(resp, "ui");
+    if (ui && g_page_ready && g_view) {
+        JSCValue *patch = jsc_value_new_object(g_jsc, NULL, NULL);
+        gboolean any = FALSE;
+        char **keys = jsc_value_object_enumerate_properties(ui);
+        for (char **k = keys; k && *k; k++) {
+            JSCValue *v = jsc_value_object_get_property(ui, *k);
+            char *j = jsc_value_to_json(v, 0);
+            gboolean forced = FALSE;
+            for (const char *const *f = force; f && *f; f++) {
+                if (strcmp(*f, *k) == 0) forced = TRUE;
+            }
+            const char *prev = g_hash_table_lookup(g_rendered, *k);
+            if (forced || g_strcmp0(prev, j) != 0) {
+                jsc_value_object_set_property(patch, *k, v);
+                g_hash_table_replace(g_rendered, g_strdup(*k), j);
+                any = TRUE;
+            } else {
+                g_free(j);
+            }
+            g_object_unref(v);
         }
-        if (g_state.invite_left > 0) {
-            snprintf(it, sizeof(it), "%d:%02d 内有效，请保持此窗口打开", g_state.invite_left / 60, g_state.invite_left % 60);
-        } else {
-            snprintf(it, sizeof(it), "已过期，请重新生成");
+        g_strfreev(keys);
+        if (any) {
+            char *pj = jsc_value_to_json(patch, 0);
+            render_patch(pj);
+            g_free(pj);
         }
-        gtk_label_set_text(GTK_LABEL(w_inv_timer), it);
+        g_object_unref(patch);
     }
+    if (ui) g_object_unref(ui);
+    g_object_unref(resp);
+}
 
-    gtk_widget_set_sensitive(w_btn_join, !g_state.busy);
-    gtk_widget_set_sensitive(w_btn_reg, !g_state.busy);
-    gtk_label_set_text(GTK_LABEL(w_msg_lbl), g_state.message);
-    gtk_widget_set_visible(w_msg_lbl, g_state.message[0] != '\0');
+// 重新下发完整快照（页面就绪、窗口重新打开时）
+static void push_full_snapshot(void) {
+    if (!g_page_ready) return;
+    g_hash_table_remove_all(g_rendered);
+    push_theme();
+    char *resp = rpc_call("{\"cmd\":\"state\"}");
+    if (resp) {
+        apply_state(resp, NULL);
+        g_free(resp);
+    } else {
+        render_patch("{\"status\":\"offline\",\"statusLabel\":\"一炁后台服务没有运行，请重新打开一炁输入法\"}");
+    }
+}
 
-    char ver[128];
-    snprintf(ver, sizeof(ver), "版本 %s", g_state.version[0] ? g_state.version : "");
-    gtk_label_set_text(GTK_LABEL(w_ver_lbl), ver);
-    gtk_label_set_text(GTK_LABEL(w_check_msg), has_upd ? "" : g_state.update_message);
-    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w_beta_chk)) != g_state.beta)
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w_beta_chk), g_state.beta);
+static void refresh_state(void) {
+    char *resp = rpc_call("{\"cmd\":\"state\"}");
+    if (resp) {
+        apply_state(resp, NULL);
+        g_free(resp);
+    }
 }
 
 static gboolean on_poll_timer(gpointer data) {
     (void)data;
-    char prev_scheme[64], prev_upd[64];
-    snprintf(prev_scheme, sizeof(prev_scheme), "%s", g_state.scheme);
-    snprintf(prev_upd, sizeof(prev_upd), "%s", g_state.update_version);
-    if (rpc_call("{\"cmd\":\"state\"}")) {
-        refresh_ui();
-        if (strcmp(prev_scheme, g_state.scheme) != 0 || strcmp(prev_upd, g_state.update_version) != 0) {
-            emit_menu_updated();
-        }
-    }
+    g_poll_tick++;
+    gboolean visible = g_win && gtk_widget_get_visible(g_win);
+    // 窗口打开时每秒刷新（邀请倒计时、连接状态、下载进度）；只有托盘时每 3 秒刷新一次菜单状态。
+    if (visible || g_poll_tick % 3 == 0) refresh_state();
     return G_SOURCE_CONTINUE;
 }
 
-static void on_scheme_toggled(GtkToggleButton *btn, gpointer user_data) {
-    if (g_suppress_scheme || !gtk_toggle_button_get_active(btn)) return;
-    const char *sc = (const char *)user_data;
-    char req[128];
-    snprintf(req, sizeof(req), "{\"cmd\":\"set_scheme\",\"scheme\":\"%s\"}", sc);
-    rpc_call(req);
-    refresh_ui();
-    emit_menu_updated();
-}
+// ---------- 页面 → 宿主 ----------
 
-static void on_record_clicked(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    g_recording = !g_recording;
-    refresh_ui();
-}
+static void fit_height(int css_height);
+static int g_applied_width = 0;
 
-static void on_reset_hk_clicked(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    g_recording = FALSE;
-    rpc_call("{\"cmd\":\"reset_hotkey\"}");
-    refresh_ui();
-    emit_menu_updated();
-}
-
-static gboolean on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer d) {
-    (void)w; (void)d;
-    if (!g_recording) return FALSE;
-    if (ev->keyval == GDK_KEY_Escape) {
-        g_recording = FALSE;
-        refresh_ui();
-        return TRUE;
-    }
-    if (ev->is_modifier) return TRUE;
-    const char *sym = gdk_keyval_name(ev->keyval);
-    if (!sym) return TRUE;
-    gboolean ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
-    gboolean alt = (ev->state & GDK_MOD1_MASK) != 0;
-    gboolean shift = (ev->state & GDK_SHIFT_MASK) != 0;
-    char esc[128], req[384];
-    json_escape(sym, esc, sizeof(esc));
-    snprintf(req, sizeof(req), "{\"cmd\":\"set_hotkey\",\"sym\":\"%s\",\"ctrl\":%s,\"alt\":%s,\"shift\":%s}",
-             esc, ctrl ? "true" : "false", alt ? "true" : "false", shift ? "true" : "false");
-    rpc_call(req);
-    g_recording = FALSE;
-    refresh_ui();
-    emit_menu_updated();
-    return TRUE;
-}
-
-static void on_pair_clicked(GtkButton *b, gpointer user_data) {
-    (void)b;
-    const char *cmd = (const char *)user_data;
-    const char *srv = gtk_entry_get_text(GTK_ENTRY(w_srv_entry));
-    const char *code = gtk_entry_get_text(GTK_ENTRY(w_code_entry));
-    char es[512], ec[128], req[1024];
-    json_escape(srv, es, sizeof(es));
-    json_escape(code, ec, sizeof(ec));
-    snprintf(req, sizeof(req), "{\"cmd\":\"%s\",\"server\":\"%s\",\"code\":\"%s\"}", cmd, es, ec);
-    rpc_call(req);
-    refresh_ui();
-}
-
-static void on_simple_cmd(GtkButton *b, gpointer user_data) {
-    (void)b;
-    rpc_call((const char *)user_data);
-    refresh_ui();
-}
-
-static void on_beta_toggled(GtkToggleButton *b, gpointer d) {
+// 窗口宽度刚变过时，量到的缩放可能是调整途中的中间值；稍后再量一次，直到宽度不再变化。
+static gboolean on_remeasure(gpointer d) {
     (void)d;
-    gboolean on = gtk_toggle_button_get_active(b);
-    if (on == g_state.beta) return;
-    rpc_call(on ? "{\"cmd\":\"set_beta\",\"beta\":true}" : "{\"cmd\":\"set_beta\"}");
-    refresh_ui();
+    fit_height(g_content_height);
+    return G_SOURCE_REMOVE;
 }
 
-static void on_leave_clicked(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    GtkWidget *dlg = gtk_message_dialog_new(
-        GTK_WINDOW(g_win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
-        "让这台电脑退出同步组？");
-    gtk_message_dialog_format_secondary_text(
-        GTK_MESSAGE_DIALOG(dlg), "之后需要在其他已同步的设备上点「添加设备」才能重新加入。");
-    int r = gtk_dialog_run(GTK_DIALOG(dlg));
-    gtk_widget_destroy(dlg);
-    if (r == GTK_RESPONSE_OK) {
-        rpc_call("{\"cmd\":\"leave\"}");
-        refresh_ui();
+// 按页面内容高度双向调整窗口：宽度固定为 560 CSS 像素，高度跟随 contentSize，变高后也能缩回；最高不超过工作区。
+static void apply_window_size(void) {
+    if (!g_win || !g_view) return;
+    int max_w = 4096, max_h = 900;
+    GdkDisplay *display = gtk_widget_get_display(g_win);
+    GdkMonitor *mon = NULL;
+    GdkWindow *gw = gtk_widget_get_window(g_win);
+    if (gw) mon = gdk_display_get_monitor_at_window(display, gw);
+    if (!mon) mon = gdk_display_get_primary_monitor(display);
+    if (!mon && gdk_display_get_n_monitors(display) > 0) mon = gdk_display_get_monitor(display, 0);
+    if (mon) {
+        GdkRectangle wa;
+        gdk_monitor_get_workarea(mon, &wa);
+        max_w = wa.width - 32;
+        max_h = wa.height - 64;
+    }
+    int w = MIN((int)(WINDOW_WIDTH * g_zoom + 0.5), MAX(320, max_w));
+    int css_h = g_content_height > 0 ? g_content_height : DEFAULT_HEIGHT;
+    int h = CLAMP((int)(css_h * g_zoom + 0.5), MIN_HEIGHT, MAX(MIN_HEIGHT, max_h));
+    // 每次都把最小 = 最大设成目标尺寸：浮动窗口管理器据此双向缩放，平铺式（如 niri）也会把它当固定尺寸窗口浮动显示。
+    GdkGeometry geo = { 0 };
+    geo.min_width = geo.max_width = w;
+    geo.min_height = geo.max_height = h;
+    gtk_window_set_geometry_hints(GTK_WINDOW(g_win), NULL, &geo, GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE);
+    gtk_window_resize(GTK_WINDOW(g_win), w, h);
+    if (w != g_applied_width) {
+        g_applied_width = w;
+        g_timeout_add(300, on_remeasure, NULL);
+    }
+    if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] window %dx%d (css height %d, zoom %.2f)\n", w, h, css_h, g_zoom);
+}
+
+// 量出实际缩放：GTK 里网页控件的宽度 ÷ 页面的 CSS 视口宽度。系统放大或高 DPI 让页面按比例变大时，
+// 窗口跟着按比例放大，页面始终按 560 CSS 像素排版（否则会挤成一半宽，邀请码等内容被迫折行、高度暴涨）。
+static void on_viewport_width(GObject *src, GAsyncResult *res, gpointer d) {
+    (void)d;
+    double css_w = 0;
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    JSCValue *v = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, NULL);
+    if (v) {
+        if (jsc_value_is_number(v)) css_w = jsc_value_to_double(v);
+        g_object_unref(v);
+    }
+#else
+    WebKitJavascriptResult *r = webkit_web_view_run_javascript_finish(WEBKIT_WEB_VIEW(src), res, NULL);
+    if (r) {
+        JSCValue *v = webkit_javascript_result_get_js_value(r);
+        if (v && jsc_value_is_number(v)) css_w = jsc_value_to_double(v);
+        webkit_javascript_result_unref(r);
+    }
+#endif
+    if (!g_view || src != G_OBJECT(g_view)) return;
+    int widget_w = gtk_widget_get_allocated_width(GTK_WIDGET(g_view));
+    if (css_w > 0 && widget_w > 0) {
+        double z = (double)widget_w / css_w;
+        z = (double)(int)(z * 100 + 0.5) / 100; // 取两位小数，避免反复微调
+        if (z >= 0.5 && z <= 4) g_zoom = z;
+    }
+    apply_window_size();
+}
+
+static void fit_height(int css_height) {
+    if (!g_win || !g_view || css_height <= 0) return;
+    g_content_height = css_height;
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    webkit_web_view_evaluate_javascript(g_view, "window.innerWidth", -1, NULL, NULL, NULL, on_viewport_width, NULL);
+#else
+    webkit_web_view_run_javascript(g_view, "window.innerWidth", NULL, on_viewport_width, NULL);
+#endif
+}
+
+static void forward_action(const char *action, const char *action_json) {
+    char *req = g_strdup_printf("{\"cmd\":\"ui\",\"ui\":%s}", action_json);
+    char *resp = rpc_call(req);
+    g_free(req);
+    if (!resp) {
+        render_patch("{\"message\":\"一炁后台服务没有响应，请稍后再试或重新打开一炁输入法\"}");
+        return;
+    }
+    // 页面对这些动作做了先行显示，回包时无论是否变化都重发对应字段，以守护进程的结果为准。
+    static const char *const scheme_keys[] = { "scheme", NULL };
+    static const char *const hotkey_keys[] = { "hotkeyLabel", "hotkeyIsDefault", "hotkeyError", NULL };
+    static const char *const beta_keys[] = { "betaUpdates", NULL };
+    const char *const *force = NULL;
+    if (strcmp(action, "chooseScheme") == 0) force = scheme_keys;
+    else if (strcmp(action, "setHotkey") == 0 || strcmp(action, "resetHotkey") == 0) force = hotkey_keys;
+    else if (strcmp(action, "setBetaUpdates") == 0) force = beta_keys;
+    apply_state(resp, force);
+    g_free(resp);
+}
+
+static void on_script_message(WebKitUserContentManager *ucm, WebKitJavascriptResult *res, gpointer data) {
+    (void)ucm; (void)data;
+    JSCValue *raw = webkit_javascript_result_get_js_value(res);
+    if (!raw || !jsc_value_is_string(raw)) return;
+    char *text = jsc_value_to_string(raw);
+    if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] page %s\n", text);
+    JSCValue *msg = json_parse(text);
+    g_free(text);
+    if (!msg) return;
+
+    char *action = json_str(msg, "action");
+    if (strcmp(action, "ready") == 0) {
+        g_page_ready = TRUE;
+        push_full_snapshot();
+    } else if (strcmp(action, "contentSize") == 0) {
+        fit_height((int)(json_num(msg, "height") + 0.5));
+    } else if (*action) {
+        char *canonical = jsc_value_to_json(msg, 0);
+        forward_action(action, canonical);
+        g_free(canonical);
+    }
+    g_free(action);
+    g_object_unref(msg);
+}
+
+// ---------- 页面资源 ----------
+
+static gboolean is_ui_dir(const char *dir) {
+    char *index = g_build_filename(dir, "index.html", NULL);
+    gboolean ok = g_file_test(index, G_FILE_TEST_IS_REGULAR);
+    g_free(index);
+    return ok;
+}
+
+// 依次找：YIQI_UI_DIR → 可执行文件旁（../share/yiqi/desktop-ui、../desktop-ui、desktop-ui）→ XDG 数据目录。
+static char *find_ui_dir(void) {
+    const char *env = g_getenv("YIQI_UI_DIR");
+    if (env && *env && is_ui_dir(env)) return g_strdup(env);
+
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (exe) {
+        char *bin = g_path_get_dirname(exe);
+        const char *rel[] = { "../share/yiqi/desktop-ui", "../desktop-ui", "desktop-ui", NULL };
+        for (int i = 0; rel[i]; i++) {
+            char *p = g_build_filename(bin, rel[i], NULL);
+            char *canon = g_canonicalize_filename(p, NULL);
+            g_free(p);
+            if (is_ui_dir(canon)) {
+                g_free(bin);
+                g_free(exe);
+                return canon;
+            }
+            g_free(canon);
+        }
+        g_free(bin);
+        g_free(exe);
+    }
+
+    char *user = g_build_filename(g_get_user_data_dir(), "yiqi", "desktop-ui", NULL);
+    if (is_ui_dir(user)) return user;
+    g_free(user);
+    for (const char *const *d = g_get_system_data_dirs(); d && *d; d++) {
+        char *p = g_build_filename(*d, "yiqi", "desktop-ui", NULL);
+        if (is_ui_dir(p)) return p;
+        g_free(p);
+    }
+    return NULL;
+}
+
+#ifdef YIQI_EMBED_UI
+// 构建时用 glib-compile-resources 把 desktop-ui 打进二进制，作为找不到安装目录时的兜底（yiqi://ui/index.html）。
+#define UI_RESOURCE_PREFIX "/im/yiqi/desktop-ui"
+
+static const char *mime_for(const char *path) {
+    if (g_str_has_suffix(path, ".html")) return "text/html";
+    if (g_str_has_suffix(path, ".css")) return "text/css";
+    if (g_str_has_suffix(path, ".js")) return "application/javascript";
+    if (g_str_has_suffix(path, ".svg")) return "image/svg+xml";
+    if (g_str_has_suffix(path, ".png")) return "image/png";
+    return "application/octet-stream";
+}
+
+static void on_ui_scheme(WebKitURISchemeRequest *req, gpointer data) {
+    (void)data;
+    const char *path = webkit_uri_scheme_request_get_path(req);
+    if (!path || !*path || strcmp(path, "/") == 0) path = "/index.html";
+    char *rpath = g_strconcat(UI_RESOURCE_PREFIX, path, NULL);
+    GError *err = NULL;
+    GBytes *bytes = g_resources_lookup_data(rpath, G_RESOURCE_LOOKUP_FLAGS_NONE, &err);
+    g_free(rpath);
+    if (!bytes) {
+        webkit_uri_scheme_request_finish_error(req, err);
+        g_error_free(err);
+        return;
+    }
+    GInputStream *stream = g_memory_input_stream_new_from_bytes(bytes);
+    webkit_uri_scheme_request_finish(req, stream, (gint64)g_bytes_get_size(bytes), mime_for(path));
+    g_object_unref(stream);
+    g_bytes_unref(bytes);
+}
+#endif
+
+static char *ui_start_uri(void) {
+    char *dir = find_ui_dir();
+    if (dir) {
+        char *index = g_build_filename(dir, "index.html", NULL);
+        char *uri = g_filename_to_uri(index, NULL, NULL);
+        g_free(index);
+        g_free(dir);
+        return uri;
+    }
+#ifdef YIQI_EMBED_UI
+    return g_strdup("yiqi://ui/index.html");
+#else
+    return NULL;
+#endif
+}
+
+// ---------- 深浅色 ----------
+
+static int g_portal_scheme = -1; // 桌面门户 color-scheme：0 无偏好 / 1 深色 / 2 浅色；-1 读不到
+
+static GVariant *unwrap_variant(GVariant *v) {
+    while (v && g_variant_is_of_type(v, G_VARIANT_TYPE_VARIANT)) {
+        GVariant *inner = g_variant_get_variant(v);
+        g_variant_unref(v);
+        v = inner;
+    }
+    return v;
+}
+
+static void update_theme(void) {
+    const char *theme;
+    if (g_portal_scheme == 1) {
+        theme = "dark";
+    } else if (g_portal_scheme == 0 || g_portal_scheme == 2) {
+        theme = "light";
+    } else {
+        gboolean prefer_dark = FALSE;
+        char *name = NULL;
+        GtkSettings *s = gtk_settings_get_default();
+        if (s) g_object_get(s, "gtk-application-prefer-dark-theme", &prefer_dark, "gtk-theme-name", &name, NULL);
+        char *lower = name ? g_ascii_strdown(name, -1) : NULL;
+        theme = (prefer_dark || (lower && strstr(lower, "dark"))) ? "dark" : "light";
+        g_free(lower);
+        g_free(name);
+    }
+    if (set_str(&g_theme, theme)) {
+        if (g_view) {
+            GdkRGBA bg;
+            gdk_rgba_parse(&bg, strcmp(theme, "dark") == 0 ? "#121214" : "#F2F3F7");
+            webkit_web_view_set_background_color(g_view, &bg);
+        }
+        push_theme();
     }
 }
+
+static void on_portal_setting_changed(GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                                      const char *signal, GVariant *params, gpointer data) {
+    (void)c; (void)sender; (void)path; (void)iface; (void)signal; (void)data;
+    const char *ns = NULL, *key = NULL;
+    GVariant *val = NULL;
+    g_variant_get(params, "(&s&sv)", &ns, &key, &val);
+    if (ns && key && strcmp(ns, "org.freedesktop.appearance") == 0 && strcmp(key, "color-scheme") == 0) {
+        val = unwrap_variant(val);
+        if (val && g_variant_is_of_type(val, G_VARIANT_TYPE_UINT32)) g_portal_scheme = (int)g_variant_get_uint32(val);
+        update_theme();
+    }
+    if (val) g_variant_unref(val);
+}
+
+static void on_gtk_theme_changed(GObject *o, GParamSpec *p, gpointer d) {
+    (void)o; (void)p; (void)d;
+    update_theme();
+}
+
+static void setup_theme_watch(void) {
+    if (g_bus) {
+        const char *methods[] = { "ReadOne", "Read", NULL };
+        for (int i = 0; methods[i] && g_portal_scheme < 0; i++) {
+            GVariant *r = g_dbus_connection_call_sync(
+                g_bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings", methods[i],
+                g_variant_new("(ss)", "org.freedesktop.appearance", "color-scheme"),
+                NULL, G_DBUS_CALL_FLAGS_NONE, 800, NULL, NULL);
+            if (!r) continue;
+            GVariant *v = unwrap_variant(g_variant_get_child_value(r, 0));
+            if (v && g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32)) g_portal_scheme = (int)g_variant_get_uint32(v);
+            if (v) g_variant_unref(v);
+            g_variant_unref(r);
+        }
+        g_dbus_connection_signal_subscribe(
+            g_bus, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Settings", "SettingChanged",
+            "/org/freedesktop/portal/desktop", NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+            on_portal_setting_changed, NULL, NULL);
+    }
+    GtkSettings *s = gtk_settings_get_default();
+    if (s) {
+        g_signal_connect(s, "notify::gtk-application-prefer-dark-theme", G_CALLBACK(on_gtk_theme_changed), NULL);
+        g_signal_connect(s, "notify::gtk-theme-name", G_CALLBACK(on_gtk_theme_changed), NULL);
+    }
+    update_theme();
+}
+
+// ---------- 设置窗口 ----------
 
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer d) {
     (void)e; (void)d;
-    rpc_call("{\"cmd\":\"stop_invite\"}");
+    rpc_simple("stop_invite");
     if (g_tray_mode) {
+        // 关窗只隐藏，托盘与 yiqi 守护进程继续在后台同步
         gtk_widget_hide(w);
         return TRUE;
     }
     return FALSE;
 }
 
-static GtkWidget *make_note(const char *txt) {
-    GtkWidget *l = gtk_label_new(txt);
+static void on_win_destroy(GtkWidget *w, gpointer d) {
+    (void)w; (void)d;
+    g_win = NULL;
+    g_view = NULL;
+    g_page_ready = FALSE;
+}
+
+static gboolean on_context_menu(WebKitWebView *v, WebKitContextMenu *m, GdkEvent *e, WebKitHitTestResult *h, gpointer d) {
+    (void)v; (void)m; (void)e; (void)h; (void)d;
+    return g_getenv("YIQI_UI_DEBUG") == NULL; // 屏蔽右键菜单（调试时保留「检查元素」）
+}
+
+// 只允许加载设置页自身，拦掉任何跳转与新窗口
+static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec, WebKitPolicyDecisionType type, gpointer d) {
+    (void)v; (void)d;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        webkit_policy_decision_ignore(dec);
+        return TRUE;
+    }
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+        WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(act));
+        if (uri && !g_str_has_prefix(uri, "file://") && !g_str_has_prefix(uri, "yiqi://")) {
+            webkit_policy_decision_ignore(dec);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+// 网页进程崩溃时重新加载设置页，页面会再发 ready 拿完整快照
+static void on_web_process_terminated(WebKitWebView *v, WebKitWebProcessTerminationReason reason, gpointer d) {
+    (void)d;
+    g_printerr("[yiqi-ui] web process terminated (%d), reloading\n", (int)reason);
+    g_page_ready = FALSE;
+    webkit_web_view_reload(v);
+}
+
+static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, const char *uri, GError *err, gpointer d) {
+    (void)v; (void)ev; (void)d;
+    g_printerr("[yiqi-ui] load failed %s: %s\n", uri ? uri : "", err ? err->message : "");
+    return FALSE;
+}
+
+static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, gpointer d) {
+    (void)d;
+    if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] load event %d %s\n", (int)ev, webkit_web_view_get_uri(v));
+}
+
+static void show_missing_ui(void) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 24);
+    GtkWidget *l = gtk_label_new("找不到一炁设置页面文件，请重新安装一炁输入法。");
     gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
-    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-    gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
-    return l;
+    gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(g_win), box);
+    gtk_window_set_default_size(GTK_WINDOW(g_win), WINDOW_WIDTH, 160);
 }
 
 static void build_window(void) {
     g_win = gtk_application_window_new(g_app);
     gtk_window_set_title(GTK_WINDOW(g_win), "一炁输入法");
-    gtk_window_set_default_size(GTK_WINDOW(g_win), 560, -1);
-    gtk_window_set_resizable(GTK_WINDOW(g_win), FALSE);
+    gtk_window_set_icon_name(GTK_WINDOW(g_win), "yiqi");
+    gtk_window_set_default_size(GTK_WINDOW(g_win), WINDOW_WIDTH, DEFAULT_HEIGHT);
     gtk_window_set_position(GTK_WINDOW(g_win), GTK_WIN_POS_CENTER);
     g_signal_connect(g_win, "delete-event", G_CALLBACK(on_win_delete), NULL);
-    g_signal_connect(g_win, "key-press-event", G_CALLBACK(on_key_press), NULL);
+    g_signal_connect(g_win, "destroy", G_CALLBACK(on_win_destroy), NULL);
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_container_set_border_width(GTK_CONTAINER(root), 18);
-    gtk_container_add(GTK_CONTAINER(g_win), root);
+    char *uri = ui_start_uri();
+    if (!uri) {
+        show_missing_ui();
+        return;
+    }
 
-    // 更新横幅
-    w_upd_box = gtk_frame_new(NULL);
-    GtkWidget *ub = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_container_set_border_width(GTK_CONTAINER(ub), 10);
-    GtkWidget *ur = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w_upd_label = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(w_upd_label), 0.0f);
-    w_upd_btn = gtk_button_new_with_label("下载并安装");
-    g_signal_connect(w_upd_btn, "clicked", G_CALLBACK(on_simple_cmd), "{\"cmd\":\"install_update\"}");
-    gtk_box_pack_start(GTK_BOX(ur), w_upd_label, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(ur), w_upd_btn, FALSE, FALSE, 0);
-    w_upd_msg = make_note("");
-    gtk_box_pack_start(GTK_BOX(ub), ur, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(ub), w_upd_msg, FALSE, FALSE, 0);
-    gtk_container_add(GTK_CONTAINER(w_upd_box), ub);
-    gtk_box_pack_start(GTK_BOX(root), w_upd_box, FALSE, FALSE, 0);
+    WebKitWebContext *ctx = webkit_web_context_get_default();
+    webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
+#ifdef YIQI_EMBED_UI
+    static gboolean scheme_registered = FALSE;
+    if (!scheme_registered) {
+        scheme_registered = TRUE;
+        webkit_web_context_register_uri_scheme(ctx, "yiqi", on_ui_scheme, NULL, NULL);
+        webkit_security_manager_register_uri_scheme_as_secure(webkit_web_context_get_security_manager(ctx), "yiqi");
+    }
+#endif
 
-    // C2: 输入方式区域
-    GtkWidget *sf = gtk_frame_new("输入方式");
-    GtkWidget *sb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(sb), 12);
+    // 先注册 message handler 再加载页面（BRIDGE.md 第 6 节）
+    WebKitUserContentManager *ucm = webkit_user_content_manager_new();
+    g_signal_connect(ucm, "script-message-received::yiqi", G_CALLBACK(on_script_message), NULL);
+    webkit_user_content_manager_register_script_message_handler(ucm, "yiqi");
 
-    w_im_hint = make_note("提示：请确认系统已安装并启用 Fcitx5（fcitx5-rime）或 IBus（ibus-rime）输入法。");
-    gtk_box_pack_start(GTK_BOX(sb), w_im_hint, FALSE, FALSE, 0);
+    g_view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(ucm));
+    g_object_unref(ucm);
+    WebKitSettings *ws = webkit_web_view_get_settings(g_view);
+    gboolean debug = g_getenv("YIQI_UI_DEBUG") != NULL;
+    webkit_settings_set_enable_developer_extras(ws, debug);
+    webkit_settings_set_enable_write_console_messages_to_stdout(ws, debug);
+    webkit_settings_set_enable_back_forward_navigation_gestures(ws, FALSE);
+    g_signal_connect(g_view, "context-menu", G_CALLBACK(on_context_menu), NULL);
+    g_signal_connect(g_view, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
+    g_signal_connect(g_view, "web-process-terminated", G_CALLBACK(on_web_process_terminated), NULL);
+    g_signal_connect(g_view, "load-failed", G_CALLBACK(on_load_failed), NULL);
+    g_signal_connect(g_view, "load-changed", G_CALLBACK(on_load_changed), NULL);
 
-    GtkWidget *sr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_style_context_add_class(gtk_widget_get_style_context(sr), "linked");
-    w_btn_flypy = gtk_radio_button_new_with_label(NULL, "小鹤双拼");
-    gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(w_btn_flypy), FALSE);
-    w_btn_quanpin = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(w_btn_flypy), "全拼");
-    gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(w_btn_quanpin), FALSE);
-    g_signal_connect(w_btn_flypy, "toggled", G_CALLBACK(on_scheme_toggled), "rime_frost_double_pinyin_flypy");
-    g_signal_connect(w_btn_quanpin, "toggled", G_CALLBACK(on_scheme_toggled), "rime_frost");
-    gtk_box_pack_start(GTK_BOX(sr), w_btn_flypy, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(sr), w_btn_quanpin, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(sb), sr, FALSE, FALSE, 0);
+    GdkRGBA bg;
+    gdk_rgba_parse(&bg, g_strcmp0(g_theme, "dark") == 0 ? "#121214" : "#F2F3F7");
+    webkit_web_view_set_background_color(g_view, &bg);
 
-    GtkWidget *hr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(hr), gtk_label_new("切换快捷键"), FALSE, FALSE, 0);
-    w_hk_btn = gtk_button_new_with_label("Ctrl + Shift + 1");
-    w_hk_reset = gtk_button_new_with_label("恢复默认");
-    g_signal_connect(w_hk_btn, "clicked", G_CALLBACK(on_record_clicked), NULL);
-    g_signal_connect(w_hk_reset, "clicked", G_CALLBACK(on_reset_hk_clicked), NULL);
-    gtk_box_pack_start(GTK_BOX(hr), w_hk_btn, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(hr), w_hk_reset, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(sb), hr, FALSE, FALSE, 0);
-
-    gtk_box_pack_start(GTK_BOX(sb), make_note("快捷键需包含 Ctrl 或 Alt（F1–F12 可单独使用）。也可以点任务栏的一炁图标切换。"), FALSE, FALSE, 0);
-    gtk_container_add(GTK_CONTAINER(sf), sb);
-    gtk_box_pack_start(GTK_BOX(root), sf, FALSE, FALSE, 0);
-
-    // C3, C5, C7: 剪贴板同步区域
-    GtkWidget *cf = gtk_frame_new("剪贴板同步");
-    GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(cb), 12);
-
-    GtkWidget *st_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w_dot = gtk_label_new("●");
-    w_status_lbl = gtk_label_new("未配对");
-    w_host_lbl = make_note("");
-    gtk_box_pack_start(GTK_BOX(st_row), w_dot, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(st_row), w_status_lbl, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(st_row), w_host_lbl, FALSE, FALSE, 8);
-    gtk_box_pack_start(GTK_BOX(cb), st_row, FALSE, FALSE, 0);
-
-    // 已配对视图
-    w_paired_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *pr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *bi = gtk_button_new_with_label("添加设备…");
-    GtkWidget *bl = gtk_button_new_with_label("退出同步组…");
-    g_signal_connect(bi, "clicked", G_CALLBACK(on_simple_cmd), "{\"cmd\":\"start_invite\"}");
-    g_signal_connect(bl, "clicked", G_CALLBACK(on_leave_clicked), NULL);
-    gtk_box_pack_start(GTK_BOX(pr), bi, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(pr), bl, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_paired_box), pr, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_paired_box), make_note("要让手机或另一台电脑加入，点「添加设备」，会生成一个 6 位临时密码。"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(cb), w_paired_box, FALSE, FALSE, 0);
-
-    // 邀请视图
-    w_invite_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_box_pack_start(GTK_BOX(w_invite_box), make_note("在新设备的一炁设置里填写："), FALSE, FALSE, 0);
-    w_inv_host = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(w_inv_host), 0.0f);
-    w_inv_code = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(w_inv_code), 0.0f);
-    w_inv_timer = make_note("");
-    GtkWidget *ir = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *bd = gtk_button_new_with_label("完成");
-    GtkWidget *bg = gtk_button_new_with_label("重新生成");
-    g_signal_connect(bd, "clicked", G_CALLBACK(on_simple_cmd), "{\"cmd\":\"stop_invite\"}");
-    g_signal_connect(bg, "clicked", G_CALLBACK(on_simple_cmd), "{\"cmd\":\"start_invite\"}");
-    gtk_box_pack_start(GTK_BOX(ir), bd, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(ir), bg, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_invite_box), w_inv_host, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_invite_box), w_inv_code, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_invite_box), w_inv_timer, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(w_invite_box), ir, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(cb), w_invite_box, FALSE, FALSE, 0);
-
-    // 未配对视图
-    w_unpaired_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *grid = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-    w_srv_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(w_srv_entry), "例如 yiqi.example.com");
-    gtk_widget_set_hexpand(w_srv_entry, TRUE);
-    w_code_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(w_code_entry), "6 位数字");
-    gtk_entry_set_width_chars(GTK_ENTRY(w_code_entry), 12);
-    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("服务器地址"), 0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), w_srv_entry, 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("临时密码"), 0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), w_code_entry, 1, 1, 1, 1);
-    gtk_box_pack_start(GTK_BOX(w_unpaired_box), grid, FALSE, FALSE, 0);
-
-    GtkWidget *jr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w_btn_join = gtk_button_new_with_label("加入同步组");
-    g_signal_connect(w_btn_join, "clicked", G_CALLBACK(on_pair_clicked), "join");
-    gtk_box_pack_start(GTK_BOX(jr), w_btn_join, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(jr), make_note("临时密码在已同步的设备上点「添加设备」获得。"), TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(w_unpaired_box), jr, FALSE, FALSE, 0);
-
-    GtkWidget *rr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w_btn_reg = gtk_button_new_with_label("注册新同步组");
-    g_signal_connect(w_btn_reg, "clicked", G_CALLBACK(on_pair_clicked), "register");
-    gtk_box_pack_start(GTK_BOX(rr), w_btn_reg, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(rr), make_note("第一台设备用这个；临时密码在服务器上运行 yiqi-relay code 生成，10 分钟内有效。"), TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(w_unpaired_box), rr, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(cb), w_unpaired_box, FALSE, FALSE, 0);
-
-    w_msg_lbl = make_note("");
-    gtk_box_pack_start(GTK_BOX(cb), w_msg_lbl, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(cb), make_note("复制的文字会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴即可。"), FALSE, FALSE, 0);
-    gtk_container_add(GTK_CONTAINER(cf), cb);
-    gtk_box_pack_start(GTK_BOX(root), cf, FALSE, FALSE, 0);
-
-    // 底部版本与手动检查更新
-    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w_check_msg = make_note("");
-    w_ver_lbl = make_note("");
-    GtkWidget *chk_btn = gtk_button_new_with_label("检查更新");
-    g_signal_connect(chk_btn, "clicked", G_CALLBACK(on_simple_cmd), "{\"cmd\":\"check_update\",\"manual\":true}");
-    w_beta_chk = gtk_check_button_new_with_label("接受测试版更新");
-    g_signal_connect(w_beta_chk, "toggled", G_CALLBACK(on_beta_toggled), NULL);
-    gtk_box_pack_start(GTK_BOX(foot), w_beta_chk, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(foot), w_check_msg, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(foot), chk_btn, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(foot), w_ver_lbl, FALSE, FALSE, 4);
-    gtk_box_pack_start(GTK_BOX(root), foot, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(g_win), GTK_WIDGET(g_view));
+    if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] load %s\n", uri);
+    webkit_web_view_load_uri(g_view, uri);
+    g_free(uri);
 }
 
 static void open_settings_window(void) {
-    if (!g_win) build_window();
-    rpc_call("{\"cmd\":\"check_update\",\"manual\":false}");
+    gboolean fresh = (g_win == NULL);
+    if (fresh) build_window();
+    g_free(rpc_call("{\"cmd\":\"check_update\",\"manual\":false}"));
     gtk_widget_show_all(g_win);
-    refresh_ui();
     gtk_window_present(GTK_WINDOW(g_win));
+    if (!fresh) push_full_snapshot(); // 再次打开：重发完整快照；新建的窗口等页面发 ready
 }
 
+// ---------- 托盘（StatusNotifierItem + DBusMenu） ----------
 // C2, C6: 通过标准 DBus StatusNotifierItem + DBusMenu 提供跨桌面（GNOME/KDE/XFCE/Waybar）托盘图标与菜单。
+
 static const char *sni_xml =
     "<node>"
     "  <interface name='org.kde.StatusNotifierItem'>"
@@ -600,6 +750,15 @@ static const char *menu_xml =
     "  </interface>"
     "</node>";
 
+enum { MENU_SETTINGS = 1, MENU_UPDATE = 2, MENU_CHECK = 3, MENU_TOGGLE = 5, MENU_QUIT = 7 };
+
+static void emit_menu_updated(void) {
+    if (!g_bus) return;
+    g_menu_rev++;
+    g_dbus_connection_emit_signal(g_bus, NULL, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated",
+                                  g_variant_new("(ui)", g_menu_rev, 0), NULL);
+}
+
 static GVariant *menu_item(int id, const char *label, gboolean sep) {
     GVariantBuilder props;
     g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
@@ -639,23 +798,24 @@ static void menu_method_call(GDBusConnection *c, const char *s, const char *p, c
                              const char *m, GVariant *params, GDBusMethodInvocation *inv, gpointer ud) {
     (void)c; (void)s; (void)p; (void)i; (void)ud;
     if (strcmp(m, "GetLayout") == 0) {
-        rpc_call("{\"cmd\":\"state\"}");
+        refresh_state();
         GVariantBuilder children;
         g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
-        g_variant_builder_add(&children, "v", menu_item(1, "一炁输入法设置…", FALSE));
-        if (g_state.update_version[0]) {
-            char ul[128];
-            snprintf(ul, sizeof(ul), "有新版本 %s，点此更新…", g_state.update_version);
-            g_variant_builder_add(&children, "v", menu_item(2, ul, FALSE));
+        g_variant_builder_add(&children, "v", menu_item(MENU_SETTINGS, "一炁输入法设置…", FALSE));
+        if (g_update_version && *g_update_version) {
+            char *ul = g_strdup_printf("有新版本 %s，点此更新…", g_update_version);
+            g_variant_builder_add(&children, "v", menu_item(MENU_UPDATE, ul, FALSE));
+            g_free(ul);
         }
-        g_variant_builder_add(&children, "v", menu_item(3, "检查更新…", FALSE));
+        g_variant_builder_add(&children, "v", menu_item(MENU_CHECK, "检查更新…", FALSE));
         g_variant_builder_add(&children, "v", menu_item(4, "", TRUE));
-        char sl[256];
-        const char *next = strcmp(g_state.scheme, "rime_frost") == 0 ? "小鹤双拼" : "全拼";
-        snprintf(sl, sizeof(sl), "切换至%s（%s）", next, g_state.hotkey_label[0] ? g_state.hotkey_label : "Ctrl + Shift + 1");
-        g_variant_builder_add(&children, "v", menu_item(5, sl, FALSE));
+        const char *next = g_strcmp0(g_scheme, "rime_frost") == 0 ? "小鹤双拼" : "全拼";
+        char *sl = g_strdup_printf("切换至%s（%s）", next,
+                                   g_hotkey_label && *g_hotkey_label ? g_hotkey_label : "Ctrl + Shift + 1");
+        g_variant_builder_add(&children, "v", menu_item(MENU_TOGGLE, sl, FALSE));
+        g_free(sl);
         g_variant_builder_add(&children, "v", menu_item(6, "", TRUE));
-        g_variant_builder_add(&children, "v", menu_item(7, "退出", FALSE));
+        g_variant_builder_add(&children, "v", menu_item(MENU_QUIT, "退出", FALSE));
 
         GVariantBuilder root_props;
         g_variant_builder_init(&root_props, G_VARIANT_TYPE("a{sv}"));
@@ -675,13 +835,23 @@ static void menu_method_call(GDBusConnection *c, const char *s, const char *p, c
         guint32 ts = 0;
         g_variant_get(params, "(i&svu)", &id, &ev, &val, &ts);
         if (val) g_variant_unref(val);
-        if (ev && strcmp(ev, "clicked") == 0) {
-            if (id == 1 || id == 2) open_settings_window();
-            else if (id == 3) { open_settings_window(); rpc_call("{\"cmd\":\"check_update\",\"manual\":true}"); refresh_ui(); }
-            else if (id == 5) { rpc_call("{\"cmd\":\"toggle_scheme\"}"); refresh_ui(); emit_menu_updated(); }
-            else if (id == 7) { rpc_call("{\"cmd\":\"quit\"}"); g_application_quit(G_APPLICATION(g_app)); }
-        }
+        // 先回复 DBus，再处理点击（打开窗口可能耗时，避免托盘宿主超时）
         g_dbus_method_invocation_return_value(inv, NULL);
+        if (ev && strcmp(ev, "clicked") == 0) {
+            if (id == MENU_SETTINGS || id == MENU_UPDATE) {
+                open_settings_window();
+            } else if (id == MENU_CHECK) {
+                open_settings_window();
+                g_free(rpc_call("{\"cmd\":\"check_update\",\"manual\":true}"));
+                refresh_state();
+            } else if (id == MENU_TOGGLE) {
+                rpc_simple("toggle_scheme");
+                refresh_state();
+            } else if (id == MENU_QUIT) {
+                rpc_simple("quit");
+                g_application_quit(G_APPLICATION(g_app));
+            }
+        }
         return;
     }
     g_dbus_method_invocation_return_value(inv, NULL);
@@ -695,8 +865,17 @@ static GVariant *menu_get_prop(GDBusConnection *c, const char *s, const char *p,
     return NULL;
 }
 
+// 托盘宿主（面板）启动晚于我们或重启后，重新登记托盘图标
+static void on_watcher_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer d) {
+    (void)name; (void)owner; (void)d;
+    const char *unique = g_dbus_connection_get_unique_name(c);
+    if (!unique) return;
+    g_dbus_connection_call(c, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                           "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+                           g_variant_new("(s)", unique), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
 static void setup_tray(void) {
-    g_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!g_bus) return;
     static const GDBusInterfaceVTable sni_vt = { sni_method_call, sni_get_prop, NULL, {0} };
     static const GDBusInterfaceVTable menu_vt = { menu_method_call, menu_get_prop, NULL, {0} };
@@ -704,21 +883,18 @@ static void setup_tray(void) {
     GDBusNodeInfo *sni_info = g_dbus_node_info_new_for_xml(sni_xml, NULL);
     GDBusNodeInfo *menu_info = g_dbus_node_info_new_for_xml(menu_xml, NULL);
     if (sni_info) {
-        g_sni_reg = g_dbus_connection_register_object(g_bus, "/StatusNotifierItem", sni_info->interfaces[0], &sni_vt, NULL, NULL, NULL);
+        g_dbus_connection_register_object(g_bus, "/StatusNotifierItem", sni_info->interfaces[0], &sni_vt, NULL, NULL, NULL);
         g_dbus_node_info_unref(sni_info);
     }
     if (menu_info) {
-        g_menu_reg = g_dbus_connection_register_object(g_bus, "/MenuBar", menu_info->interfaces[0], &menu_vt, NULL, NULL, NULL);
+        g_dbus_connection_register_object(g_bus, "/MenuBar", menu_info->interfaces[0], &menu_vt, NULL, NULL, NULL);
         g_dbus_node_info_unref(menu_info);
     }
-    const char *unique = g_dbus_connection_get_unique_name(g_bus);
-    if (unique) {
-        g_dbus_connection_call(
-            g_bus, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
-            "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
-            g_variant_new("(s)", unique), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-    }
+    g_bus_watch_name_on_connection(g_bus, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                   on_watcher_appeared, NULL, NULL, NULL);
 }
+
+// ---------- 入口 ----------
 
 static int on_command_line(GApplication *app, GApplicationCommandLine *cmdline, gpointer ud) {
     (void)ud;
@@ -735,7 +911,13 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cmdline, 
     static gboolean initialized = FALSE;
     if (!initialized) {
         initialized = TRUE;
-        rpc_call("{\"cmd\":\"state\"}");
+        // 必须先让 WebKit 完成初始化再建独立的 JSC 上下文；顺序反过来时 WebKitGTK 2.54 的页面永远不开始加载。
+        webkit_web_context_get_default();
+        g_jsc = jsc_context_new();
+        g_rendered = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+        g_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+        setup_theme_watch();
+        refresh_state();
         g_timeout_add(1000, on_poll_timer, NULL);
     }
     if (want_tray && !g_tray_mode) {
@@ -743,13 +925,13 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cmdline, 
         g_application_hold(app);
         setup_tray();
     }
-    if (want_settings) {
-        open_settings_window();
-    }
+    if (want_settings) open_settings_window();
     return 0;
 }
 
 int main(int argc, char **argv) {
+    // QA-D03：WebKitGTK 的 DMABUF 渲染路径会导致深色白底浅字、尺寸通知不完整；用户没显式设置时默认关闭。
+    g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
     g_app = gtk_application_new("im.yiqi.app", G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(g_app, "command-line", G_CALLBACK(on_command_line), NULL);
     int rc = g_application_run(G_APPLICATION(g_app), argc, argv);

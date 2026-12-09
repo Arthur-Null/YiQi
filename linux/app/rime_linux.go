@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 func configDir() string {
@@ -75,5 +76,54 @@ func reloadInputMethod(framework string) {
 	}
 	if framework == "ibus" && commandExists("ibus") {
 		_ = exec.Command("ibus", "engine", "rime").Start()
+	}
+}
+
+// imEnabled C1: 判断一炁（Rime 引擎）是否已加进当前输入法框架；读不到配置时按未就绪处理，引导卡片会给出步骤。
+func imEnabled(framework string) bool {
+	home, _ := os.UserHomeDir()
+	switch framework {
+	case "fcitx5":
+		cfg := os.Getenv("XDG_CONFIG_HOME")
+		if cfg == "" {
+			cfg = filepath.Join(home, ".config")
+		}
+		b, err := os.ReadFile(filepath.Join(cfg, "fcitx5", "profile"))
+		if err != nil {
+			return false
+		}
+		return fcitxProfileHasRime(string(b))
+	case "ibus":
+		// GNOME 用自己的输入源列表，其他桌面看 IBus 预载引擎
+		for _, args := range [][]string{
+			{"get", "org.gnome.desktop.input-sources", "sources"},
+			{"get", "org.freedesktop.ibus.general", "preload-engines"},
+		} {
+			if out, err := runRead("gsettings", args...); err == nil && strings.Contains(out, "'rime'") {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// openIMSettings 打开当前桌面的输入法设置程序（引导卡片按钮）。
+func openIMSettings(framework string) {
+	var cands [][]string
+	switch framework {
+	case "fcitx5":
+		cands = [][]string{{"fcitx5-configtool"}, {"kcmshell6", "kcm_fcitx5"}, {"kcmshell5", "kcm_fcitx5"}}
+	case "ibus":
+		if strings.Contains(strings.ToUpper(os.Getenv("XDG_CURRENT_DESKTOP")), "GNOME") {
+			cands = append(cands, []string{"gnome-control-center", "keyboard"})
+		}
+		cands = append(cands, []string{"ibus-setup"})
+	}
+	for _, c := range cands {
+		if commandExists(c[0]) {
+			_ = exec.Command(c[0], c[1:]...).Start()
+			return
+		}
 	}
 }

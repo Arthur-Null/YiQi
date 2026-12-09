@@ -258,14 +258,17 @@ input::placeholder { color: var(--text-2); }
 .dot.warning { background: var(--warning); }
 
 /* 邀请中 */
-.invite-line { display: flex; align-items: baseline; gap: 12px; }
-.invite-label { font-size: 16px; min-width: 80px; }
-.invite-host { font-size: 16px; font-weight: 600; user-select: text; -webkit-user-select: text; }
+/* 窄窗口或系统放大时整段换到下一行，邀请码本身永远保持「482 910」单行 */
+.invite-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.invite-label { font-size: 16px; min-width: 80px; flex: none; }
+.invite-host { font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 
 .invite-code {
   font: 600 34px/1.1 "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono",
         "Noto Sans Mono", monospace;
   letter-spacing: 2px;
+  white-space: nowrap;
+  flex: none;
   user-select: text;
   -webkit-user-select: text;
 }
