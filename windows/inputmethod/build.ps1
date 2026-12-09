@@ -67,7 +67,8 @@ try {
     Check-Native 'Extract Boost'
     Push-Location $env:BOOST_ROOT
     try {
-        cmd /c bootstrap.bat
+        # Boost 1.84 cannot detect VS 18; match b2's msvc-14.3 and MSBuild's v143.
+        cmd /c bootstrap.bat vc143
         Check-Native 'Bootstrap Boost'
         foreach ($Bits in @(64, 32)) {
             & .\b2.exe "-j$env:NUMBER_OF_PROCESSORS" --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread toolset=msvc-14.3 architecture=x86 "address-model=$Bits" variant=release link=static runtime-link=static define=BOOST_USE_WINAPI_VERSION=0x0603 stage

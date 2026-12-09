@@ -40,12 +40,27 @@ enum KeyboardTheme {
     static let clipboardSuggestionTimeout: Int64 = 100_000
 
     /// iOS 26 起滚动视图默认在边缘加模糊渐隐；候选栏只有一行高，上下两条模糊带会把整行候选糊掉，键盘里一律关闭。
+    /// CI 的 Xcode 16（iOS 18 SDK）编译期没有这组 API：新编译器直接调用，旧编译器走 ObjC 运行时，
+    /// 这样旧 SDK 编出的包装到 iOS 26 及以后的设备上也照样生效。
     static func disableEdgeEffects(_ scroll: UIScrollView) {
-        if #available(iOS 26.0, *) {
-            scroll.topEdgeEffect.isHidden = true
-            scroll.bottomEdgeEffect.isHidden = true
-            scroll.leftEdgeEffect.isHidden = true
-            scroll.rightEdgeEffect.isHidden = true
+        guard #available(iOS 26.0, *) else { return }
+        #if compiler(>=6.2)
+        scroll.topEdgeEffect.isHidden = true
+        scroll.bottomEdgeEffect.isHidden = true
+        scroll.leftEdgeEffect.isHidden = true
+        scroll.rightEdgeEffect.isHidden = true
+        #else
+        hideEdgeEffectsAtRuntime(scroll)
+        #endif
+    }
+
+    /// 通过属性名在运行时取出 UIScrollEdgeEffect 并设 hidden；系统没有这些属性时什么也不做。
+    static func hideEdgeEffectsAtRuntime(_ scroll: UIScrollView) {
+        for key in ["topEdgeEffect", "bottomEdgeEffect", "leftEdgeEffect", "rightEdgeEffect"] {
+            guard scroll.responds(to: NSSelectorFromString(key)),
+                  let effect = scroll.value(forKey: key) as? NSObject,
+                  effect.responds(to: NSSelectorFromString("setHidden:")) else { continue }
+            effect.setValue(true, forKey: "hidden")
         }
     }
 }

@@ -11,12 +11,14 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    # Weasel 0.17.4 / Boost 1.84 use the VS 2022 (v143) toolchain.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache-dependency-path: "**/go.sum"
       - name: Test sync client & Windows hotkey
         shell: pwsh
         run: |
@@ -29,7 +31,10 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          vsversion: "2022"
       - uses: microsoft/setup-msbuild@v2
+        with:
+          vs-version: "[17.0,18.0)"
       - name: Build customized Weasel 0.17.4
         shell: pwsh
         run: |
@@ -86,6 +91,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache-dependency-path: "**/go.sum"
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -112,6 +118,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache-dependency-path: "**/go.sum"
       - name: Run protocol tests on an actual iOS Simulator
         run: ./ios/build.sh --test-only
       - name: Verify Swift ciphertext with Go and run sync regressions
