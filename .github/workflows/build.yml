@@ -5,6 +5,16 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Build platform(s)"
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - linux
+          - ios
 
 permissions:
   contents: write
@@ -12,6 +22,7 @@ permissions:
 jobs:
   windows:
     # Weasel 0.17.4 / Boost 1.84 use the VS 2022 (v143) toolchain.
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +96,7 @@ jobs:
           path: dist/YiQi-Windows-Setup.exe
 
   linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +122,7 @@ jobs:
             dist/YiQi-Linux-amd64.deb
 
   ios:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

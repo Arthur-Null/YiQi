@@ -43,5 +43,5 @@ rsync -a --delete --exclude '*.md' "$ROOT/desktop-ui/" "$STAGE/desktop-ui/"
 test -f "$STAGE/desktop-ui/index.html"
 
 # 4. 使用 NSIS 打包安装程序
-makensis -V2 "$ROOT/windows/installer/yiqi.nsi"
+makensis -V2 "-DSTAGE_DIR=$STAGE" "-DDIST_DIR=$ROOT/dist" "-DICON_FILE=$ROOT/windows/icons/YiQi.ico" "$ROOT/windows/installer/yiqi.nsi"
 echo "$ROOT/dist/YiQi-Windows-Setup.exe"

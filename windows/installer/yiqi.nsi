@@ -3,13 +3,23 @@ Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 
+!ifndef STAGE_DIR
+  !define STAGE_DIR "..\..\build\windows\stage"
+!endif
+!ifndef DIST_DIR
+  !define DIST_DIR "..\..\dist"
+!endif
+!ifndef ICON_FILE
+  !define ICON_FILE "..\icons\YiQi.ico"
+!endif
+
 Name "一炁输入法"
-OutFile "../../dist/YiQi-Windows-Setup.exe"
+OutFile "${DIST_DIR}\YiQi-Windows-Setup.exe"
 InstallDir "$PROGRAMFILES64\YiQi"
 InstallDirRegKey HKLM "Software\YiQi\Weasel" "WeaselRoot"
 RequestExecutionLevel admin
-!define MUI_ICON "../icons/YiQi.ico"
-!define MUI_UNICON "../icons/YiQi.ico"
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -61,18 +71,18 @@ Section "一炁输入法" SecMain
   nsExec::ExecToLog 'taskkill /F /IM YiQiServer.exe'
   Sleep 300
   SetOutPath "$INSTDIR"
-  File "../../build/windows/stage/YiQi.exe"
-  File "../../build/windows/stage/YiQiServer.exe"
-  File "../../build/windows/stage/YiQiSetup.exe"
-  File "../../build/windows/stage/YiQiDeployer.exe"
-  File "../../build/windows/stage/*.dll"
-  File "../../build/windows/stage/*.ime"
-  File "../../build/windows/stage/Weasel-LICENSE.txt"
-  File "../../build/windows/stage/yiqi-runtime.json"
-  File /r "../../build/windows/stage/data"
+  File "${STAGE_DIR}\YiQi.exe"
+  File "${STAGE_DIR}\YiQiServer.exe"
+  File "${STAGE_DIR}\YiQiSetup.exe"
+  File "${STAGE_DIR}\YiQiDeployer.exe"
+  File "${STAGE_DIR}\*.dll"
+  File "${STAGE_DIR}\*.ime"
+  File "${STAGE_DIR}\Weasel-LICENSE.txt"
+  File "${STAGE_DIR}\yiqi-runtime.json"
+  File /r "${STAGE_DIR}\data"
   ; 共享设置页：先清掉旧版本的页面文件，避免升级后残留
   RMDir /r "$INSTDIR\desktop-ui"
-  File /r "../../build/windows/stage/desktop-ui"
+  File /r "${STAGE_DIR}\desktop-ui"
   SetRegView 64
   WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
   SetRegView 32

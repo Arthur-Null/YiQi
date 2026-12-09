@@ -54,6 +54,7 @@ $env:GOARCH = "amd64"
 $env:CGO_ENABLED = "0"
 go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi.exe" .
 if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
+if (-not (Test-Path "$Stage\YiQi.exe")) { throw "YiQi.exe was not created at $Stage\YiQi.exe" }
 Pop-Location
 
 # C6: 共享设置页 desktop-ui（WebView2 加载，ADR-001），不含说明文档
@@ -65,6 +66,6 @@ Get-ChildItem -Force "$Root\desktop-ui" | Where-Object { $_.Extension -ne ".md" 
 if (-not (Test-Path "$UiStage\index.html")) { throw "desktop-ui is missing" }
 
 # 4. 使用 NSIS 打包安装程序
-makensis /V2 "$Root\windows\installer\yiqi.nsi"
+makensis /V2 "/DSTAGE_DIR=$Stage" "/DDIST_DIR=$Root\dist" "/DICON_FILE=$Root\windows\icons\YiQi.ico" "$Root\windows\installer\yiqi.nsi"
 if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed" }
 Write-Host "Built: $Root\dist\YiQi-Windows-Setup.exe"
