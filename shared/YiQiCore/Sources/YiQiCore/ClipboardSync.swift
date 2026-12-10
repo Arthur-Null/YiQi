@@ -19,7 +19,9 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     private var lastText: String?
     private var lastTS: Int64 = 0
     private var lastPasteboardChangeCount: Int = -1
-    private var inFlightChangeCount: Int?
+    private var isCheckingPasteboard = false
+    private var isWritingPasteboard = false
+    private var pasteboardWriteID = 0
     private var pasteboardReadEpoch = 0
     private var pending: QiClip?
     private var pingTimer: Timer?
@@ -42,9 +44,10 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         self.clipboard = clipboard
         self.storage = storage
         deviceID = storage.deviceID
-        lastPasteboardChangeCount = storage.lastChangeCount
-            ?? (initialChangeCount >= 0 ? initialChangeCount : clipboard.changeCount)
-        if storage.lastChangeCount == nil { storage.lastChangeCount = lastPasteboardChangeCount }
+        lastPasteboardChangeCount = storage.lastChangeCount ?? initialChangeCount
+        if storage.lastChangeCount == nil, lastPasteboardChangeCount >= 0 {
+            storage.lastChangeCount = lastPasteboardChangeCount
+        }
         if let cached = storage.latestClip {
             lastText = cached.text
             lastTS = cached.ts
@@ -65,6 +68,18 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "im.yiqi.sync.network"))
+        if lastPasteboardChangeCount < 0 {
+            isCheckingPasteboard = true
+            clipboard.readStateAsync { [weak self] state in
+                Self.onMain { [weak self] in
+                    guard let self else { return }
+                    if !self.isWritingPasteboard, self.lastPasteboardChangeCount < 0 {
+                        self.consumePasteboardCount(self.storage.lastChangeCount ?? state.changeCount)
+                    }
+                    self.isCheckingPasteboard = false
+                }
+            }
+        }
     }
 
     func networkPathChanged(_ signature: String, available: Bool) {
@@ -235,43 +250,78 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         lastText = clip.text
         if let pending, pending.ts <= clip.ts { self.pending = nil }
         storage.latestClip = QiCachedText(text: clip.text, ts: clip.ts, fromRemote: true)
-        clipboard.writeText(clip.text)
-        lastPasteboardChangeCount = clipboard.changeCount
-        storage.lastChangeCount = lastPasteboardChangeCount
+        pasteboardReadEpoch += 1
+        pasteboardWriteID += 1
+        let writeID = pasteboardWriteID
+        isWritingPasteboard = true
+        clipboard.writeTextAsync(clip.text) { [weak self] count in
+            Self.onMain { [weak self] in
+                guard let self, self.pasteboardWriteID == writeID else { return }
+                self.consumePasteboardCount(count)
+                self.isWritingPasteboard = false
+            }
+        }
         onIncomingClip?(clip)
     }
 
-    // C3: 键盘或主程序打开时检查 iOS 剪贴板是否有新复制的文本并推送到同组其他设备。
+    private static func onMain(_ body: @escaping @Sendable () -> Void) {
+        if Thread.isMainThread { body() }
+        else { DispatchQueue.main.async(execute: body) }
+    }
+
+    private func consumePasteboardCount(_ count: Int) {
+        lastPasteboardChangeCount = count
+        storage.lastChangeCount = count
+    }
+
+    // No synchronous platform clipboard APIs are used by the state machine.
     public func syncLocalPasteboardIfNeeded() {
-        // Check before querying the adapter: a Handoff read can remain blocked for seconds.
-        guard inFlightChangeCount == nil else { return }
-        let count = clipboard.changeCount
-        guard let key, count != lastPasteboardChangeCount else { return }
+        guard key != nil, !isCheckingPasteboard, !isWritingPasteboard else { return }
+        isCheckingPasteboard = true
+        let epoch = pasteboardReadEpoch
+        clipboard.readStateAsync { [weak self] state in
+            Self.onMain { [weak self] in self?.beginPasteboardRead(state, epoch: epoch) }
+        }
+    }
+
+    private func beginPasteboardRead(_ state: QiClipboardState, epoch: Int) {
+        guard epoch == pasteboardReadEpoch, !isWritingPasteboard, let key else {
+            isCheckingPasteboard = false; return
+        }
         reloadCachedState()
+        let count = state.changeCount
+        guard count != lastPasteboardChangeCount else { isCheckingPasteboard = false; return }
         if storage.lastChangeCount == count {
             lastPasteboardChangeCount = count
+            isCheckingPasteboard = false
             return
         }
-        inFlightChangeCount = count
-        let epoch = pasteboardReadEpoch, timestamp = lastTS
-        let rawKey = key.raw, server = key.server
+        // Commit before entering any potentially blocking body read. A killed process
+        // must never retry the same poisoned count after the extension restarts.
+        consumePasteboardCount(count)
+        guard !state.isRemoteHandoff else { isCheckingPasteboard = false; return }
+        let timestamp = lastTS, rawKey = key.raw, server = key.server
         clipboard.readTextAsync { [weak self] text in
-            let finish: @Sendable () -> Void = { [weak self] in
-                guard let self, self.inFlightChangeCount == count else { return }
-                self.inFlightChangeCount = nil
+            Self.onMain { [weak self] in
+                guard let self else { return }
                 guard self.pasteboardReadEpoch == epoch,
-                      self.key?.raw == rawKey, self.key?.server == server else { return }
-                self.reloadCachedState()
-                guard self.lastTS == timestamp, self.clipboard.changeCount == count,
-                      self.lastPasteboardChangeCount != count,
-                      self.storage.lastChangeCount != count else { return }
-                self.lastPasteboardChangeCount = count
-                self.storage.lastChangeCount = count
-                // A nil/denied read is consumed too; do not prompt again until another copy.
-                if let text { self.publishLocalCopy(text, allowRepeat: true) }
+                      self.key?.raw == rawKey, self.key?.server == server else {
+                    self.isCheckingPasteboard = false; return
+                }
+                self.clipboard.readStateAsync { [weak self] current in
+                    Self.onMain { [weak self] in
+                        guard let self else { return }
+                        self.isCheckingPasteboard = false
+                        guard self.pasteboardReadEpoch == epoch, !self.isWritingPasteboard,
+                              self.key?.raw == rawKey, self.key?.server == server else { return }
+                        self.reloadCachedState()
+                        guard self.lastTS == timestamp, current.changeCount == count,
+                              self.storage.lastChangeCount == count || self.storage.lastChangeCount == nil,
+                              !current.isRemoteHandoff else { return }
+                        if let text { self.publishLocalCopy(text, allowRepeat: true) }
+                    }
+                }
             }
-            if Thread.isMainThread { finish() }
-            else { DispatchQueue.main.async(execute: finish) }
         }
     }
 

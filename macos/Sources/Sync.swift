@@ -52,10 +52,16 @@ private final class MacClipboard: QiClipboardAdapter {
     let pasteboard: NSPasteboard
     init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
     var changeCount: Int { pasteboard.changeCount }
-    func readText() -> String? { pasteboard.string(forType: .string) }
+    var isRemoteHandoff: Bool {
+        pasteboard.types?.contains(NSPasteboard.PasteboardType(QiClipboardState.remoteHandoffType)) == true
+    }
+    func readText() -> String? {
+        guard !isRemoteHandoff else { return nil }
+        return pasteboard.string(forType: .string)
+    }
     func writeText(_ text: String) {
-        guard pasteboard.string(forType: .string) != text else { return }
-        pasteboard.clearContents()
+        // Never fetch the old body while replacing it; always apply host-only scope.
+        _ = pasteboard.prepareForNewContents(with: [.currentHostOnly])
         pasteboard.setString(text, forType: .string)
     }
 }

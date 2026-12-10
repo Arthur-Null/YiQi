@@ -3,14 +3,34 @@ import Foundation
 // Platform code controls pasteboard permissions, App Group selection and composition state.
 public protocol QiClipboardAdapter: AnyObject {
     var changeCount: Int { get }
+    var isRemoteHandoff: Bool { get }
+    func readStateAsync(_ completion: @escaping @Sendable (QiClipboardState) -> Void)
     func readText() -> String?
     func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void)
     func writeText(_ text: String)
+    func writeTextAsync(_ text: String, _ completion: @escaping @Sendable (Int) -> Void)
+}
+
+public struct QiClipboardState: Sendable {
+    public static let remoteHandoffType = "com.apple.is-remote-clipboard"
+    public var changeCount: Int
+    public var isRemoteHandoff: Bool
+    public init(changeCount: Int, isRemoteHandoff: Bool = false) {
+        self.changeCount = changeCount; self.isRemoteHandoff = isRemoteHandoff
+    }
 }
 
 public extension QiClipboardAdapter {
+    var isRemoteHandoff: Bool { false }
+    func readStateAsync(_ completion: @escaping @Sendable (QiClipboardState) -> Void) {
+        completion(QiClipboardState(changeCount: changeCount, isRemoteHandoff: isRemoteHandoff))
+    }
     func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) {
-        completion(readText())
+        completion(isRemoteHandoff ? nil : readText())
+    }
+    func writeTextAsync(_ text: String, _ completion: @escaping @Sendable (Int) -> Void) {
+        writeText(text)
+        completion(changeCount)
     }
 }
 

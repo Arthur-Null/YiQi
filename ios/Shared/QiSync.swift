@@ -10,21 +10,37 @@ typealias QiPairing = YiQiCore.QiPairing
 
 private final class IOSClipboard: QiClipboardAdapter {
     private static let queue = DispatchQueue(label: "im.yiqi.pasteboard", qos: .utility)
-    var changeCount: Int { UIPasteboard.general.changeCount }
-    func readText() -> String? {
-        // Synchronous reads are never allowed to block the keyboard's main thread.
-        guard !Thread.isMainThread else { return nil }
-        return Self.readPasteboardText()
-    }
-    private static func readPasteboardText() -> String? {
-        let pasteboard = UIPasteboard.general
-        return pasteboard.hasStrings ? pasteboard.string : nil
+    // Legacy synchronous entry points never touch pasted/XPC on the main thread.
+    var changeCount: Int { QiStore.lastPasteboardChangeCount ?? -1 }
+    func readText() -> String? { nil }
+    func writeText(_ text: String) { writeTextAsync(text) { _ in } }
+
+    func readStateAsync(_ completion: @escaping @Sendable (QiClipboardState) -> Void) {
+        Self.queue.async {
+            let board = UIPasteboard.general
+            completion(QiClipboardState(changeCount: board.changeCount,
+                isRemoteHandoff: board.types.contains(QiClipboardState.remoteHandoffType)))
+        }
     }
     func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) {
-        Self.queue.async { completion(Self.readPasteboardText()) }
+        Self.queue.async {
+            let board = UIPasteboard.general
+            // Core must have committed this count before asking for any body data.
+            guard QiStore.lastPasteboardChangeCount == board.changeCount,
+                  !board.types.contains(QiClipboardState.remoteHandoffType) else {
+                completion(nil); return
+            }
+            completion(board.hasStrings ? board.string : nil)
+        }
     }
-    func writeText(_ text: String) {
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+    func writeTextAsync(_ text: String, _ completion: @escaping @Sendable (Int) -> Void) {
+        Self.queue.async {
+            let board = UIPasteboard.general
+            board.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+            let count = board.changeCount
+            QiStore.lastPasteboardChangeCount = count
+            completion(count)
+        }
     }
 }
 private final class IOSSyncStorage: QiSyncStorage {

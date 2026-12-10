@@ -27,9 +27,12 @@ final class KeyboardViewController: UIInputViewController {
     // C3: 键盘开着时轮询剪贴板 changeCount（只比对计数，不读正文），有新复制立即推送
     private var pasteboardTimer: Timer?
     private var pasteboardObserver: NSObjectProtocol?
+    // 首次剪贴板检查延后执行，键盘先完整渲染上屏；键盘提前收起则取消
+    private var initialPasteboardCheck: DispatchWorkItem?
+    private static let initialPasteboardCheckDelay: TimeInterval = 0.4
     // 切输入框 / 短切 App 时保留长连接，5 秒内重新出现无需重新握手；更久则在系统挂起扩展前干净断开
     private static let disconnectGraceInterval: TimeInterval = 5
-    private static let pasteboardPollInterval: TimeInterval = 0.5
+    private static let pasteboardPollInterval: TimeInterval = 1.5
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -80,7 +83,7 @@ final class KeyboardViewController: UIInputViewController {
         if hasFullAccess {
             // 同 key 已连接时 configure 只做 ensureConnected 探活，复用同一条连接
             sync.configure(QiStore.pairCode.flatMap(QiKey.init(pairCode:)))
-            sync.syncLocalPasteboardIfNeeded()
+            scheduleInitialPasteboardCheck()
             startPasteboardWatch()
         }
     }
@@ -107,6 +110,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     deinit {
+        initialPasteboardCheck?.cancel()
         pasteboardTimer?.invalidate()
         if let o = pasteboardObserver { NotificationCenter.default.removeObserver(o) }
         // 回调仍绑定在本控制器（弱引用已随释放清空）时解绑；已被新控制器接管则不动
@@ -129,7 +133,20 @@ final class KeyboardViewController: UIInputViewController {
         pasteboardTimer = timer
     }
 
+    private func scheduleInitialPasteboardCheck() {
+        initialPasteboardCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.initialPasteboardCheck = nil
+            self.sync.syncLocalPasteboardIfNeeded()
+        }
+        initialPasteboardCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.initialPasteboardCheckDelay, execute: work)
+    }
+
     private func stopPasteboardWatch() {
+        initialPasteboardCheck?.cancel()
+        initialPasteboardCheck = nil
         pasteboardTimer?.invalidate()
         pasteboardTimer = nil
         if let o = pasteboardObserver {

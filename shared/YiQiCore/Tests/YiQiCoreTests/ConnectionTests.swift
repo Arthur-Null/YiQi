@@ -4,6 +4,7 @@ import XCTest
 
 private final class TestClipboard: QiClipboardAdapter {
     var changeCount = 0
+    var isRemoteHandoff = false
     var text: String?
     var reads = 0
     func readText() -> String? { reads += 1; return text }
@@ -20,9 +21,22 @@ private final class DeferredClipboard: QiClipboardAdapter {
     var text: String?
     var syncReads = 0
     var reads: [@Sendable (String?) -> Void] = []
+    var beforeRead: (() -> Void)?
     func readText() -> String? { syncReads += 1; return "stale Handoff text" }
-    func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) { reads.append(completion) }
+    func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) { beforeRead?(); reads.append(completion) }
     func writeText(_ text: String) { self.text = text; changeCount += 1 }
+}
+private final class AsyncOnlyClipboard: QiClipboardAdapter {
+    var state = QiClipboardState(changeCount: 0)
+    var synchronousTouches = 0
+    var bodyReads = 0
+    var writes: [(String, @Sendable (Int) -> Void)] = []
+    var changeCount: Int { synchronousTouches += 1; return state.changeCount }
+    func readText() -> String? { synchronousTouches += 1; return "unexpected" }
+    func writeText(_ text: String) { synchronousTouches += 1 }
+    func readStateAsync(_ completion: @escaping @Sendable (QiClipboardState) -> Void) { completion(state) }
+    func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) { bodyReads += 1; completion("local") }
+    func writeTextAsync(_ text: String, _ completion: @escaping @Sendable (Int) -> Void) { writes.append((text, completion)) }
 }
 private final class Socket: QiSocket, @unchecked Sendable {
     var maximumMessageSize = 0
@@ -47,6 +61,55 @@ private final class Sockets {
 final class ConnectionTests: XCTestCase {
     private let key = QiKey(server: URL(string: "ws://127.0.0.1:1/v1/ws")!)
     private func pump(_ seconds: TimeInterval = 0.02) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    func testRemoteHandoffIsConsumedWithoutReadingBody() {
+        let clipboard = TestClipboard(), storage = TestStorage(), sockets = Sockets()
+        let client = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client.makeSocket = sockets.make; client.configure(key)
+        defer { client.disconnect() }
+        clipboard.changeCount = 1; clipboard.isRemoteHandoff = true
+        client.syncLocalPasteboardIfNeeded(); client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.reads, 0)
+        XCTAssertEqual(storage.lastChangeCount, 1)
+        XCTAssertNil(storage.latestClip)
+    }
+
+    func testPoisonedCountIsPersistedBeforeReadAndNotRetriedAfterRestart() {
+        let clipboard = DeferredClipboard(), storage = TestStorage(), sockets = Sockets()
+        var client: QiClipboardSync? = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client!.makeSocket = sockets.make; client!.configure(key)
+        clipboard.changeCount = 7
+        clipboard.beforeRead = { XCTAssertEqual(storage.lastChangeCount, 7, "must commit before entering blocked read") }
+        client!.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.reads.count, 1)
+        XCTAssertEqual(storage.lastChangeCount, 7)
+        client!.disconnect(); client = nil // The body read never returned, as with a killed extension.
+        let restartedBoard = DeferredClipboard(); restartedBoard.changeCount = 7
+        let restarted = QiClipboardSync(clipboard: restartedBoard, storage: storage)
+        restarted.makeSocket = sockets.make; restarted.configure(key)
+        defer { restarted.disconnect() }
+        restarted.syncLocalPasteboardIfNeeded()
+        XCTAssertTrue(restartedBoard.reads.isEmpty)
+        XCTAssertEqual(restartedBoard.syncReads, 0)
+    }
+
+    func testAsyncWriteUpdatesCounterAfterCompletionWithoutSyncAPIsOrEcho() {
+        let clipboard = AsyncOnlyClipboard(), storage = TestStorage(), sockets = Sockets()
+        let client = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client.makeSocket = sockets.make; client.configure(key)
+        defer { client.disconnect() }
+        client.apply(QiClip(id: "remote", from: "other", ts: 100, text: "received"))
+        XCTAssertEqual(clipboard.writes.count, 1)
+        XCTAssertEqual(storage.lastChangeCount, 0)
+        client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.bodyReads, 0)
+        clipboard.state.changeCount = 1; clipboard.writes[0].1(1)
+        XCTAssertEqual(storage.lastChangeCount, 1)
+        client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.bodyReads, 0)
+        XCTAssertEqual(clipboard.synchronousTouches, 0)
+        XCTAssertEqual(storage.latestClip?.fromRemote, true)
+    }
 
     func testAsyncPasteboardReadCoalescesAndCannotOverwriteRemoteArrival() {
         let clipboard = DeferredClipboard(), storage = TestStorage(), sockets = Sockets()
@@ -109,10 +172,12 @@ final class ConnectionTests: XCTestCase {
         client.disconnect(); clipboard.reads[1]("completed after keyboard hid")
         XCTAssertNil(storage.latestClip)
         client.configure(key); client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.reads.count, 2, "consumed count is not retried after reconnect")
+        clipboard.changeCount = 3; client.syncLocalPasteboardIfNeeded()
         XCTAssertEqual(clipboard.reads.count, 3)
         clipboard.reads[2]("latest copy")
         XCTAssertEqual(storage.latestClip?.text, "latest copy")
-        XCTAssertEqual(storage.lastChangeCount, 2)
+        XCTAssertEqual(storage.lastChangeCount, 3)
     }
 
     func testAsyncReadAlreadyAccountedByOtherProcessIsNotRepublished() {
@@ -122,8 +187,10 @@ final class ConnectionTests: XCTestCase {
         defer { client.disconnect() }
         clipboard.changeCount = 1; client.syncLocalPasteboardIfNeeded()
         storage.lastChangeCount = 1
+        let handled = QiCachedText(text: "main app copy", ts: 100, fromRemote: false)
+        storage.latestClip = handled
         clipboard.reads[0]("already handled by main app")
-        XCTAssertNil(storage.latestClip)
+        XCTAssertEqual(storage.latestClip, handled)
         client.syncLocalPasteboardIfNeeded()
         XCTAssertEqual(clipboard.reads.count, 1)
     }
