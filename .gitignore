@@ -4,4 +4,6 @@ dist/
 android/signing/
 ios/Frameworks/
 ios/Resources/SharedSupport/
-ios/YiQi.xcodeproj/
+ios/YiQi.xcodeproj/xcuserdata/
+ios/YiQi.xcodeproj/project.xcworkspace/xcuserdata/
+ios/YiQi.xcodeproj/xcshareddata/xcodecloud/

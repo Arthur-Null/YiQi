@@ -1,0 +1,757 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		037498D1A9473DF091FB7F37 /* EmojiBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECDEE4FC10071BA674AF841 /* EmojiBoard.swift */; };
+		05E897BFB0872A86538E22B3 /* QiStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5945072BDE0E27C8C607B265 /* QiStore.swift */; };
+		0C0F82718DD41185675E2670 /* YiQiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010B0130B679A99AB33A8D88 /* YiQiApp.swift */; };
+		0C5A46506987DE92B5F684EC /* QiUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = E62B56F582D12E43C5446F48 /* QiUpdater.swift */; };
+		1DE67F244E7B2D0B6638C802 /* KeyIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61A10B633ADD2E52D04610E /* KeyIcons.swift */; };
+		1FB51CAB7222FF2FFB5A2CD2 /* SharedSupport in Resources */ = {isa = PBXBuildFile; fileRef = D8C0DB5703C2FCE8CC10ADE4 /* SharedSupport */; };
+		2269F83D054E1D2EBD9440AC /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
+		3E1B4F09A3FE7FB96C46BD57 /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
+		4DF25B5D89A37FD44B0FC2D1 /* librime-static.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 284B34A5A2762D898A6D1187 /* librime-static.xcframework */; };
+		502144CD8D571EEA70276820 /* YiQiCore in Frameworks */ = {isa = PBXBuildFile; productRef = E64769CB795140BF3C5679A7 /* YiQiCore */; };
+		58BEB91DDB7C24C5732C81C3 /* QiSyncIOSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E587D92C095E8C20DE9C81C3 /* QiSyncIOSTests.swift */; };
+		5E2B21F6EBB65D7A7E3D8FC5 /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C58CB83B13F0B111D0CD977 /* KeyboardView.swift */; };
+		6055ED3EAE6245CFBB93FFE9 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */; };
+		61CA23BAD49D72C97D7E80C7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0894CC185990A9FDCCFA2B /* Assets.xcassets */; };
+		740BB60AD00DA7EA8AC32F8D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F6D2A1316D7992597208462B /* PrivacyInfo.xcprivacy */; };
+		81E55FB4DF4EBF9DDF42CC35 /* YiQiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 33BA81110F332B38E230B9B2 /* YiQiCore */; };
+		8C78612DDACB2D2231D2B4DD /* QiRimeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03EAC7FC3CDE66DCA5694687 /* QiRimeEngine.swift */; };
+		8E89F4DB607C96A4A5986075 /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
+		8F0B75531E3B93CEE93C05DD /* QiStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5945072BDE0E27C8C607B265 /* QiStore.swift */; };
+		91CEB01328C5463B290A51D2 /* KeyboardTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 043C8B00EE3591BFC0495AB7 /* KeyboardTopBar.swift */; };
+		A6140E3581F30A6433FF5A04 /* GoldenVectorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED17F9DE941BBFC63E693F5B /* GoldenVectorsTests.swift */; };
+		B3AEF284B32EFF3B59241A82 /* QiUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = E62B56F582D12E43C5446F48 /* QiUpdater.swift */; };
+		B44783AEEA17A6CB6415755B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0C53569B931A73CF67ED0BE8 /* PrivacyInfo.xcprivacy */; };
+		BDFE75B05DBE72FBB574C508 /* ProtocolTests.yml in Resources */ = {isa = PBXBuildFile; fileRef = 4CD33924432A13E317E6F9DA /* ProtocolTests.yml */; };
+		C208FE8CB17B4557763E415E /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
+		D3D2D845AE2CE6EC4E72AC8E /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
+		DA50987351273EA87416DB4A /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AA4F3973D59A082937EEB06 /* KeyboardViewController.swift */; };
+		DB9A55EAEDC91111A03AD29E /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96AD3EB5EC0F38DD2FDF89CF /* KeyboardLayout.swift */; };
+		E571FD0352796D3BDA0E2906 /* QiUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = E62B56F582D12E43C5446F48 /* QiUpdater.swift */; };
+		EDD89D50FFF91C8EB1564533 /* EmojiData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A807AB018AA0B8C38D72FDD /* EmojiData.swift */; };
+		F13D8BF02617D10ED4E680C4 /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
+		F754837A31F66234D00960DB /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A62C5A67767D4546A12C21 /* KeyboardTheme.swift */; };
+		F8262FB0A01E6A0AB7ED36F4 /* QiStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5945072BDE0E27C8C607B265 /* QiStore.swift */; };
+		FE269B094C61E66CBABC45D3 /* YiQiKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0715B54493E47095D91784F8 /* YiQiKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		FF7CF172AF710CD468FEB647 /* YiQiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6B2D884B9C7F8304F00647F7 /* YiQiCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		98E9C72507855AAACCF02164 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F8AB4DCA8B4937042564418B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 703E1A3D42F118AAEF457AE8;
+			remoteInfo = YiQiKeyboard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5E6A95162F97017B1DE03D7B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				FE269B094C61E66CBABC45D3 /* YiQiKeyboard.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		010B0130B679A99AB33A8D88 /* YiQiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YiQiApp.swift; sourceTree = "<group>"; };
+		03EAC7FC3CDE66DCA5694687 /* QiRimeEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiRimeEngine.swift; sourceTree = "<group>"; };
+		043C8B00EE3591BFC0495AB7 /* KeyboardTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTopBar.swift; sourceTree = "<group>"; };
+		053D6881E8F205763CCC6163 /* YiQiKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YiQiKeyboard.entitlements; sourceTree = "<group>"; };
+		0715B54493E47095D91784F8 /* YiQiKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YiQiKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		07D56F4AE6B7EA2F789B9C7B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0C53569B931A73CF67ED0BE8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		170B1D1E547C1F0B6CB8D92F /* YiQiCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = YiQiCore; path = ../shared/YiQiCore; sourceTree = SOURCE_ROOT; };
+		1C58CB83B13F0B111D0CD977 /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
+		284B34A5A2762D898A6D1187 /* librime-static.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "librime-static.xcframework"; path = "Frameworks/librime-static.xcframework"; sourceTree = "<group>"; };
+		3371F9F2B7DFC754B53DCC7A /* YiQiTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YiQiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A807AB018AA0B8C38D72FDD /* EmojiData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiData.swift; sourceTree = "<group>"; };
+		4293732C726EB18EA41140DE /* QiDict.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiDict.swift; sourceTree = "<group>"; };
+		4CD33924432A13E317E6F9DA /* ProtocolTests.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = ProtocolTests.yml; sourceTree = "<group>"; };
+		5945072BDE0E27C8C607B265 /* QiStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiStore.swift; sourceTree = "<group>"; };
+		6AA4F3973D59A082937EEB06 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		6F3BEE8FD111ACB9309B62CB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7B7E40498235BBA813DB7765 /* QiRimeBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QiRimeBridge.h; sourceTree = "<group>"; };
+		96AD3EB5EC0F38DD2FDF89CF /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayout.swift; sourceTree = "<group>"; };
+		9A637EFEEA70B87740FCA68E /* YiQi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = YiQi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		BB0894CC185990A9FDCCFA2B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C76BCC5905835DB9E431DE34 /* QiSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiSync.swift; sourceTree = "<group>"; };
+		D8C0DB5703C2FCE8CC10ADE4 /* SharedSupport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SharedSupport; path = Resources/SharedSupport; sourceTree = SOURCE_ROOT; };
+		E0A62C5A67767D4546A12C21 /* KeyboardTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTheme.swift; sourceTree = "<group>"; };
+		E0FAB2A3BCC31C7423417ACF /* YiQi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YiQi.entitlements; sourceTree = "<group>"; };
+		E587D92C095E8C20DE9C81C3 /* QiSyncIOSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiSyncIOSTests.swift; sourceTree = "<group>"; };
+		E62B56F582D12E43C5446F48 /* QiUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiUpdater.swift; sourceTree = "<group>"; };
+		ED17F9DE941BBFC63E693F5B /* GoldenVectorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenVectorsTests.swift; sourceTree = "<group>"; };
+		EECDEE4FC10071BA674AF841 /* EmojiBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiBoard.swift; sourceTree = "<group>"; };
+		F61A10B633ADD2E52D04610E /* KeyIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyIcons.swift; sourceTree = "<group>"; };
+		F6D2A1316D7992597208462B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		07EFB2D6270E346FD81A17EC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FF7CF172AF710CD468FEB647 /* YiQiCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6638EA183CFA404E21F363A0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81E55FB4DF4EBF9DDF42CC35 /* YiQiCore in Frameworks */,
+				4DF25B5D89A37FD44B0FC2D1 /* librime-static.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		72E2C3A85FD08F6A9F1C7CA4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				502144CD8D571EEA70276820 /* YiQiCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1AAB4421A726BEF473C2A681 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				9A637EFEEA70B87740FCA68E /* YiQi.app */,
+				0715B54493E47095D91784F8 /* YiQiKeyboard.appex */,
+				3371F9F2B7DFC754B53DCC7A /* YiQiTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		1C4C2A425B3E2DB1C3827900 /* Keyboard */ = {
+			isa = PBXGroup;
+			children = (
+				EECDEE4FC10071BA674AF841 /* EmojiBoard.swift */,
+				3A807AB018AA0B8C38D72FDD /* EmojiData.swift */,
+				6F3BEE8FD111ACB9309B62CB /* Info.plist */,
+				96AD3EB5EC0F38DD2FDF89CF /* KeyboardLayout.swift */,
+				E0A62C5A67767D4546A12C21 /* KeyboardTheme.swift */,
+				043C8B00EE3591BFC0495AB7 /* KeyboardTopBar.swift */,
+				1C58CB83B13F0B111D0CD977 /* KeyboardView.swift */,
+				6AA4F3973D59A082937EEB06 /* KeyboardViewController.swift */,
+				F61A10B633ADD2E52D04610E /* KeyIcons.swift */,
+				F6D2A1316D7992597208462B /* PrivacyInfo.xcprivacy */,
+				053D6881E8F205763CCC6163 /* YiQiKeyboard.entitlements */,
+			);
+			path = Keyboard;
+			sourceTree = "<group>";
+		};
+		1F85ECC0F3463E579BF3F364 = {
+			isa = PBXGroup;
+			children = (
+				BB0894CC185990A9FDCCFA2B /* Assets.xcassets */,
+				9E3B403A1CCAA0387927F1EB /* App */,
+				1C4C2A425B3E2DB1C3827900 /* Keyboard */,
+				972B393ECD4D05A9B45F7606 /* Packages */,
+				74B171ECCD056567CEFBA826 /* Resources */,
+				3B5320975EA391D887A79286 /* Shared */,
+				7BCD40C69CE63DB276E37B1B /* Tests */,
+				2C0A90EB6926583C87FDB95F /* Frameworks */,
+				1AAB4421A726BEF473C2A681 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2C0A90EB6926583C87FDB95F /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				284B34A5A2762D898A6D1187 /* librime-static.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		3B5320975EA391D887A79286 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				4293732C726EB18EA41140DE /* QiDict.swift */,
+				7B7E40498235BBA813DB7765 /* QiRimeBridge.h */,
+				03EAC7FC3CDE66DCA5694687 /* QiRimeEngine.swift */,
+				5945072BDE0E27C8C607B265 /* QiStore.swift */,
+				C76BCC5905835DB9E431DE34 /* QiSync.swift */,
+				E62B56F582D12E43C5446F48 /* QiUpdater.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		74B171ECCD056567CEFBA826 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D8C0DB5703C2FCE8CC10ADE4 /* SharedSupport */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		7BCD40C69CE63DB276E37B1B /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				ED17F9DE941BBFC63E693F5B /* GoldenVectorsTests.swift */,
+				4CD33924432A13E317E6F9DA /* ProtocolTests.yml */,
+				E587D92C095E8C20DE9C81C3 /* QiSyncIOSTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		972B393ECD4D05A9B45F7606 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				170B1D1E547C1F0B6CB8D92F /* YiQiCore */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		9E3B403A1CCAA0387927F1EB /* App */ = {
+			isa = PBXGroup;
+			children = (
+				B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */,
+				07D56F4AE6B7EA2F789B9C7B /* Info.plist */,
+				0C53569B931A73CF67ED0BE8 /* PrivacyInfo.xcprivacy */,
+				E0FAB2A3BCC31C7423417ACF /* YiQi.entitlements */,
+				010B0130B679A99AB33A8D88 /* YiQiApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		703E1A3D42F118AAEF457AE8 /* YiQiKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2CC8171E014C4677D87E9077 /* Build configuration list for PBXNativeTarget "YiQiKeyboard" */;
+			buildPhases = (
+				9E0F131A536C49A020871389 /* Sources */,
+				0545A9174B3F7A770A4AB3EA /* Resources */,
+				6638EA183CFA404E21F363A0 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = YiQiKeyboard;
+			packageProductDependencies = (
+				33BA81110F332B38E230B9B2 /* YiQiCore */,
+			);
+			productName = YiQiKeyboard;
+			productReference = 0715B54493E47095D91784F8 /* YiQiKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		9FE59947BF22BE088B75F816 /* YiQi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AEF184DF4D89ACA7E0F21AAB /* Build configuration list for PBXNativeTarget "YiQi" */;
+			buildPhases = (
+				7A94FAF21A6032BF3C7B1EB5 /* Sources */,
+				8F1A8F4892FE73750D8017DE /* Resources */,
+				07EFB2D6270E346FD81A17EC /* Frameworks */,
+				5E6A95162F97017B1DE03D7B /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				88397A80638098C77D0BABEF /* PBXTargetDependency */,
+			);
+			name = YiQi;
+			packageProductDependencies = (
+				6B2D884B9C7F8304F00647F7 /* YiQiCore */,
+			);
+			productName = YiQi;
+			productReference = 9A637EFEEA70B87740FCA68E /* YiQi.app */;
+			productType = "com.apple.product-type.application";
+		};
+		EB5F1A035E80EF62608AE2F2 /* YiQiTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6B2BC77E9BB28434237437D1 /* Build configuration list for PBXNativeTarget "YiQiTests" */;
+			buildPhases = (
+				EB99B909335E74E9768C32D5 /* Sources */,
+				28D58AABB58CA6DBA2AC5741 /* Resources */,
+				72E2C3A85FD08F6A9F1C7CA4 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = YiQiTests;
+			packageProductDependencies = (
+				E64769CB795140BF3C5679A7 /* YiQiCore */,
+			);
+			productName = YiQiTests;
+			productReference = 3371F9F2B7DFC754B53DCC7A /* YiQiTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F8AB4DCA8B4937042564418B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					703E1A3D42F118AAEF457AE8 = {
+						DevelopmentTeam = P2D24C8SS5;
+						ProvisioningStyle = Automatic;
+					};
+					9FE59947BF22BE088B75F816 = {
+						DevelopmentTeam = P2D24C8SS5;
+						ProvisioningStyle = Automatic;
+					};
+					EB5F1A035E80EF62608AE2F2 = {
+						DevelopmentTeam = P2D24C8SS5;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 34694330C096758AEB4BCEC4 /* Build configuration list for PBXProject "YiQi" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1F85ECC0F3463E579BF3F364;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E88F4E81F602DF30C72BFB95 /* XCLocalSwiftPackageReference "../shared/YiQiCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1AAB4421A726BEF473C2A681 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9FE59947BF22BE088B75F816 /* YiQi */,
+				703E1A3D42F118AAEF457AE8 /* YiQiKeyboard */,
+				EB5F1A035E80EF62608AE2F2 /* YiQiTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0545A9174B3F7A770A4AB3EA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				740BB60AD00DA7EA8AC32F8D /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		28D58AABB58CA6DBA2AC5741 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BDFE75B05DBE72FBB574C508 /* ProtocolTests.yml in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8F1A8F4892FE73750D8017DE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61CA23BAD49D72C97D7E80C7 /* Assets.xcassets in Resources */,
+				B44783AEEA17A6CB6415755B /* PrivacyInfo.xcprivacy in Resources */,
+				1FB51CAB7222FF2FFB5A2CD2 /* SharedSupport in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7A94FAF21A6032BF3C7B1EB5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6055ED3EAE6245CFBB93FFE9 /* ContentView.swift in Sources */,
+				C208FE8CB17B4557763E415E /* QiDict.swift in Sources */,
+				05E897BFB0872A86538E22B3 /* QiStore.swift in Sources */,
+				3E1B4F09A3FE7FB96C46BD57 /* QiSync.swift in Sources */,
+				E571FD0352796D3BDA0E2906 /* QiUpdater.swift in Sources */,
+				0C0F82718DD41185675E2670 /* YiQiApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9E0F131A536C49A020871389 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				037498D1A9473DF091FB7F37 /* EmojiBoard.swift in Sources */,
+				EDD89D50FFF91C8EB1564533 /* EmojiData.swift in Sources */,
+				1DE67F244E7B2D0B6638C802 /* KeyIcons.swift in Sources */,
+				DB9A55EAEDC91111A03AD29E /* KeyboardLayout.swift in Sources */,
+				F754837A31F66234D00960DB /* KeyboardTheme.swift in Sources */,
+				91CEB01328C5463B290A51D2 /* KeyboardTopBar.swift in Sources */,
+				5E2B21F6EBB65D7A7E3D8FC5 /* KeyboardView.swift in Sources */,
+				DA50987351273EA87416DB4A /* KeyboardViewController.swift in Sources */,
+				F13D8BF02617D10ED4E680C4 /* QiDict.swift in Sources */,
+				8C78612DDACB2D2231D2B4DD /* QiRimeEngine.swift in Sources */,
+				8F0B75531E3B93CEE93C05DD /* QiStore.swift in Sources */,
+				8E89F4DB607C96A4A5986075 /* QiSync.swift in Sources */,
+				0C5A46506987DE92B5F684EC /* QiUpdater.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EB99B909335E74E9768C32D5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A6140E3581F30A6433FF5A04 /* GoldenVectorsTests.swift in Sources */,
+				2269F83D054E1D2EBD9440AC /* QiDict.swift in Sources */,
+				F8262FB0A01E6A0AB7ED36F4 /* QiStore.swift in Sources */,
+				D3D2D845AE2CE6EC4E72AC8E /* QiSync.swift in Sources */,
+				58BEB91DDB7C24C5732C81C3 /* QiSyncIOSTests.swift in Sources */,
+				B3AEF284B32EFF3B59241A82 /* QiUpdater.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		88397A80638098C77D0BABEF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 703E1A3D42F118AAEF457AE8 /* YiQiKeyboard */;
+			targetProxy = 98E9C72507855AAACCF02164 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		09F230A26DF74F1A036423F6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Keyboard/YiQiKeyboard.entitlements;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/Frameworks/librime-static.xcframework/ios-arm64/Headers",
+					"$(PROJECT_DIR)/Frameworks/librime-static.xcframework/ios-arm64_x86_64-simulator/Headers",
+				);
+				INFOPLIST_FILE = Keyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input.keyboard;
+				PRODUCT_NAME = YiQiKeyboard;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Shared/QiRimeBridge.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		1A937C68ECAE9A2A01168B25 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/YiQi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input;
+				PRODUCT_NAME = YiQi;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		5F49931721721B06B91B5D77 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		6C721CF85DB399CF8D5F6215 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7D836586E2FA9F417C7491C5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Keyboard/YiQiKeyboard.entitlements;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/Frameworks/librime-static.xcframework/ios-arm64/Headers",
+					"$(PROJECT_DIR)/Frameworks/librime-static.xcframework/ios-arm64_x86_64-simulator/Headers",
+				);
+				INFOPLIST_FILE = Keyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input.keyboard;
+				PRODUCT_NAME = YiQiKeyboard;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Shared/QiRimeBridge.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A708F25EC2D9DE0141A2FD1A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = P2D24C8SS5;
+				ENABLE_BITCODE = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.5.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B16DD45A1830A789AF980D1A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/YiQi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = im.yiqi.input;
+				PRODUCT_NAME = YiQi;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C4DEB321A5A8F3553A0A4204 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = P2D24C8SS5;
+				ENABLE_BITCODE = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.5.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2CC8171E014C4677D87E9077 /* Build configuration list for PBXNativeTarget "YiQiKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D836586E2FA9F417C7491C5 /* Debug */,
+				09F230A26DF74F1A036423F6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		34694330C096758AEB4BCEC4 /* Build configuration list for PBXProject "YiQi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A708F25EC2D9DE0141A2FD1A /* Debug */,
+				C4DEB321A5A8F3553A0A4204 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6B2BC77E9BB28434237437D1 /* Build configuration list for PBXNativeTarget "YiQiTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6C721CF85DB399CF8D5F6215 /* Debug */,
+				5F49931721721B06B91B5D77 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		AEF184DF4D89ACA7E0F21AAB /* Build configuration list for PBXNativeTarget "YiQi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B16DD45A1830A789AF980D1A /* Debug */,
+				1A937C68ECAE9A2A01168B25 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E88F4E81F602DF30C72BFB95 /* XCLocalSwiftPackageReference "../shared/YiQiCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../shared/YiQiCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		33BA81110F332B38E230B9B2 /* YiQiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = YiQiCore;
+		};
+		6B2D884B9C7F8304F00647F7 /* YiQiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = YiQiCore;
+		};
+		E64769CB795140BF3C5679A7 /* YiQiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = YiQiCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F8AB4DCA8B4937042564418B /* Project object */;
+}
