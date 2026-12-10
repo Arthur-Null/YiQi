@@ -84,10 +84,18 @@ if [ -d /opt/homebrew/opt/librime ]; then
   fi
 fi
 
-# C1: 版本号作为构建参数传入，不改写团队共享的 project.yml。
-BUILD_VERSION="$(python3 - "$VERSION" <<'PY'
+# C1: 版本号作为构建参数传入，不改写团队共享的 project.yml（去前导零与预发布后缀，符合 App Store Connect 规范）。
+MARKETING_VERSION="$(python3 - "$VERSION" <<'PY'
+import re, sys
+m = re.match(r'^(\d+\.\d+\.\d+)', sys.argv[1].strip())
+if not m:
+    sys.exit(f"无效版本号：{sys.argv[1]}")
+print(m.group(1))
+PY
+)"
+BUILD_VERSION="$(python3 - "$MARKETING_VERSION" <<'PY'
 import sys
-print("".join(f"{int(x):02d}" for x in sys.argv[1].split(".")))
+print(int("".join(f"{int(x):02d}" for x in sys.argv[1].split("."))))
 PY
 )"
 
@@ -97,7 +105,7 @@ xcodegen generate
 # 5. 编译真机包并打包为 dist/YiQi-iOS.ipa（无签名，可通过 AltStore / SideStore / TrollStore / Xcode 安装）
 xcodebuild -project YiQi.xcodeproj -scheme YiQi -configuration Release \
   -sdk iphoneos -derivedDataPath "$B/derived" \
-  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_VERSION" \
+  MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$BUILD_VERSION" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 
 APP="$B/derived/Build/Products/Release-iphoneos/YiQi.app"

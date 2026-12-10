@@ -10,7 +10,7 @@ packages:
 settings:
   base:
     MARKETING_VERSION: "1.4.1"
-    CURRENT_PROJECT_VERSION: "010401"
+    CURRENT_PROJECT_VERSION: "10401"
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_BITCODE: NO
@@ -77,3 +77,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: im.yiqi.input.tests
     dependencies:
       - package: YiQiCore
+schemes:
+  YiQi:
+    build:
+      targets:
+        YiQi: all
+        YiQiTests: [test]
+    test:
+      targets:
+        - YiQiTests
