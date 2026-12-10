@@ -466,6 +466,96 @@ patch("app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt",
 patch("app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt",
       "            FOLLOW_SYSTEM_DAY_NIGHT,\n            false,", "            FOLLOW_SYSTEM_DAY_NIGHT,\n            true,")
 
+# C6: 字号角色取自 design/tokens.json mobileKeyboard.typography（安卓列），避免散落魔法数
+import json
+TYPO = json.loads((ROOT.parent / "design/tokens.json").read_text())["mobileKeyboard"]["typography"]
+
+
+def typo(name):
+    v = TYPO[name]
+    return v["android"] if isinstance(v, dict) else v
+
+
+# C2, C6: 字母键随 Shift 显示小写 / 大写（主题里字母键不再写死大写 label，由 adjustCase 决定）；
+# 单个大写字母用 letterUpper（墨迹高与小写对齐），单个数字 / 标点用 digits，其余保持主题字号
+patch(KB + "KeyView.kt",
+      "        val textSize = sp(key.keyTextSize.takeIf { it > 0 } ?: if (label.length > 1 && !label.isIconFont) keyboardView.keyLongTextSize else keyboardView.keyTextSize)\n",
+      "        val qiSingle = label.length == 1 && !label.isIconFont\n"
+      "        val textSize = sp(\n"
+      "            key.keyTextSize.takeIf { it > 0 } ?: when {\n"
+      "                label.length > 1 && !label.isIconFont -> keyboardView.keyLongTextSize\n"
+      f"                qiSingle && label[0].isUpperCase() -> {typo('letterUpper')}f\n"
+      f"                qiSingle && !label[0].isLetter() -> {typo('digits')}f\n"
+      "                else -> keyboardView.keyTextSize\n"
+      "            },\n"
+      "        )\n")
+
+# C6 P1: 浅色运行中切到深色后，表情面板（常驻窗口）不在屏幕上时收不到 refreshColors，
+# 再打开仍是旧的黑字分类与底栏；每次挂上屏幕时按当前配色重新着色，底栏线框图标同步重绘
+patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidWindow.kt",
+      "    override fun onAttached() {}\n",
+      "    override fun onAttached() {\n"
+      "        if (::liquidLayout.isInitialized) liquidLayout.refreshColors()\n"
+      "    }\n")
+patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidLayout.kt",
+      "        fixedKeyItems.forEach { it.refreshColors() }\n",
+      "        fixedKeyItems.forEach {\n"
+      "            it.refreshColors()\n"
+      "            it.root.foreground?.invalidateSelf()\n"
+      "            it.root.invalidate()\n"
+      "        }\n")
+# 表情分类标签用 panelTab 字号，不再继承候选字号（接近主字母大小）
+patch("app/src/main/java/com/osfans/trime/ime/symbol/LiquidTabsUi.kt",
+      "                textSize = theme.style.candidateTextSize\n",
+      f"                textSize = {typo('panelTab')}f\n")
+
+# C2 P1: 打字态候选栏右侧（展开箭头左侧）也保留「双 / 全」徽标：固定 36dp 触区，候选横滑不会挤掉它；
+# 点击沿用 Qi_scheme 动作（保留当前拼音按新方案重解），状态与空闲态徽标同步
+CU = "app/src/main/java/com/osfans/trime/ime/bar/ui/CandidateUi.kt"
+patch(CU,
+      "    override val root =\n        ctx.constraintLayout {\n            add(\n                unrollButton,\n                lParams(dp(40)) {\n",
+      "    val schemeButton: ToolButton? =\n"
+      "        scope.theme.toolBar.buttons.firstOrNull { it.action == \"Qi_scheme\" }?.let {\n"
+      "            ToolButton(ctx, it.copy(foreground = it.foreground.copy(padding = 9)), scope)\n"
+      "        }\n\n"
+      "    override val root =\n        ctx.constraintLayout {\n            add(\n                unrollButton,\n                lParams(dp(36)) {\n")
+patch(CU,
+      "            add(\n                compatView,\n                lParams {\n                    centerVertically()\n"
+      "                    startOfParent(dp(theme.style.candidatePadding / 2))\n                    before(unrollButton)\n",
+      "            schemeButton?.let {\n"
+      "                add(\n"
+      "                    it,\n"
+      "                    lParams(dp(36), matchParent) {\n"
+      "                        centerVertically()\n"
+      "                        before(unrollButton)\n"
+      "                    },\n"
+      "                )\n"
+      "            }\n"
+      "            add(\n                compatView,\n                lParams {\n                    centerVertically()\n"
+      "                    startOfParent(dp(theme.style.candidatePadding / 2))\n                    before(schemeButton ?: unrollButton)\n")
+patch(CU, "import splitties.views.dsl.core.add\n",
+      "import splitties.views.dsl.core.add\nimport splitties.views.dsl.core.matchParent\n")
+patch(CU, "        unrollButton.refreshColors()\n",
+      "        unrollButton.refreshColors()\n        schemeButton?.refreshColors()\n")
+IBD = "app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt"
+patch(IBD,
+      "        CandidateUi(context, scope, candidate.view).apply {\n            unrollButton.apply {\n"
+      "                onSwipe = swipeDownHideKeyboardCallback\n            }\n",
+      "        CandidateUi(context, scope, candidate.view).apply {\n            unrollButton.apply {\n"
+      "                onSwipe = swipeDownHideKeyboardCallback\n            }\n"
+      "            schemeButton?.setOnClickListener {\n"
+      "                commonKeyboardActionListener.listener.onAction(theme.resolveAction(\"Qi_scheme\"))\n"
+      "            }\n")
+patch(IBD, "                    alwaysUi.updateButtonsStyle(option, enabled)\n",
+      "                    alwaysUi.updateButtonsStyle(option, enabled)\n"
+      "                    candidateUi.schemeButton?.updateStyle(option, enabled)\n")
+patch(IBD, "        alwaysUi.updateButtonsStyle(\"qi_flypy\", schema.id == com.osfans.trime.qi.QiSyncActivity.FLYPY)\n",
+      "        alwaysUi.updateButtonsStyle(\"qi_flypy\", schema.id == com.osfans.trime.qi.QiSyncActivity.FLYPY)\n"
+      "        candidateUi.schemeButton?.updateStyle(\"qi_flypy\", schema.id == com.osfans.trime.qi.QiSyncActivity.FLYPY)\n")
+patch(IBD, "        alwaysUi.updateButtonsStyle(value.option, value.value)\n",
+      "        alwaysUi.updateButtonsStyle(value.option, value.value)\n"
+      "        candidateUi.schemeButton?.updateStyle(value.option, value.value)\n")
+
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
     "app/src/main/res/values-zh-rCN/strings.xml": [

@@ -1,11 +1,44 @@
+import CoreText
 import UIKit
 
+// 按键触感：UIImpactFeedbackGenerator(.rigid) 低强度清脆微震，档位来自设置页（QiStore.haptic）。
+final class KeyHaptics {
+    enum Kind { case key, light, longPress }
+
+    static let shared = KeyHaptics()
+    var level: QiHaptic = .light
+    private let generator = UIImpactFeedbackGenerator(style: .rigid)
+
+    /// 键盘出现时与每次震动后预热，消除首次震动延迟。
+    func prepare() {
+        if level != .off { generator.prepare() }
+    }
+
+    func fire(_ kind: Kind) {
+        let intensity: CGFloat
+        switch (level, kind) {
+        case (.off, _): return
+        case (.light, .key): intensity = 0.40
+        case (.light, .light): intensity = 0.35
+        case (.light, .longPress): intensity = 0.52
+        case (.standard, .key): intensity = 0.65
+        case (.standard, .light): intensity = 0.58
+        case (.standard, .longPress): intensity = 0.78
+        }
+        generator.impactOccurred(intensity: intensity)
+        generator.prepare()
+    }
+}
+
 // C6: 单个按键：圆角 6pt、底部 1pt 阴影；按下只换底色，标签 / 图标原地刷新，不重建视图。
+// 副符号显隐只由 setHint 决定（默认隐藏），没有副符号的键文字严格居中；单字标点按字形墨迹居中。
 final class KeyCell: UIView {
     let spec: KeySpec
     let mainLabel = UILabel()
     let hintLabel = UILabel()
     private let iconView = UIImageView()
+    /// 单字标点 / 符号的墨迹图：按实际字形边界居中，避免全角标点按字体基线下沉
+    private let glyphView = UIImageView()
     private(set) var icon: KeyIcon?
 
     var pressed = false { didSet { if pressed != oldValue { updateBackground() } } }
@@ -25,22 +58,37 @@ final class KeyCell: UIView {
         mainLabel.adjustsFontSizeToFitWidth = true
         mainLabel.minimumScaleFactor = 0.6
         hintLabel.textAlignment = .center
-        hintLabel.font = .systemFont(ofSize: 9)
+        hintLabel.font = .systemFont(ofSize: KeyboardTheme.hintSize)
         hintLabel.textColor = KeyboardTheme.hint
+        hintLabel.isHidden = true
         iconView.contentMode = .center
+        glyphView.contentMode = .center
+        glyphView.isHidden = true
+        glyphView.isAccessibilityElement = true
         addSubview(mainLabel)
         addSubview(hintLabel)
         addSubview(iconView)
+        addSubview(glyphView)
 
         let textColor = spec.style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
         mainLabel.textColor = textColor
         iconView.tintColor = textColor
+        glyphView.tintColor = textColor
         switch spec.action {
-        case .letter: mainLabel.font = .systemFont(ofSize: 20)
-        case .text: mainLabel.font = .systemFont(ofSize: spec.style == .fn ? 17 : 19)
-        default: mainLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        case .letter:
+            mainLabel.font = .systemFont(ofSize: KeyboardTheme.letterLowerSize)
+        case .text:
+            mainLabel.font = .systemFont(ofSize: KeyboardTheme.digitsSize)
+        default:
+            let latin = spec.label.unicodeScalars.allSatisfy { $0.isASCII }
+            mainLabel.font = .systemFont(ofSize: latin ? KeyboardTheme.functionLatinSize : KeyboardTheme.functionCJKSize,
+                                         weight: .medium)
         }
         mainLabel.text = spec.label
+        switch spec.action {
+        case .letter, .text: setHint(spec.hint)
+        default: setHint(nil)
+        }
         setIcon(spec.icon)
         updateBackground()
     }
@@ -52,12 +100,21 @@ final class KeyCell: UIView {
         icon = newIcon
         iconView.image = newIcon.flatMap { KeyIcons.image($0, size: 24) }
         iconView.isHidden = newIcon == nil
+        setNeedsLayout()
     }
 
     func setHint(_ text: String?) {
+        let hidden = text?.isEmpty ?? true
+        guard hintLabel.text != text || hintLabel.isHidden != hidden else { return }
         hintLabel.text = text
-        hintLabel.isHidden = text?.isEmpty ?? true
+        hintLabel.isHidden = hidden
         setNeedsLayout()
+    }
+
+    func setText(_ text: String, font: UIFont? = nil, color: UIColor? = nil) {
+        if let font, mainLabel.font != font { mainLabel.font = font; setNeedsLayout() }
+        if let color { mainLabel.textColor = color }
+        if mainLabel.text != text { mainLabel.text = text; setNeedsLayout() }
     }
 
     private func updateBackground() {
@@ -68,16 +125,65 @@ final class KeyCell: UIView {
         }
     }
 
+    /// 单个非字母数字字符（，。、？！… 等）需要按墨迹光学居中。
+    private var opticalText: String? {
+        guard icon == nil, let t = mainLabel.text, t.count == 1, let ch = t.first,
+              !ch.isLetter, !ch.isNumber, !ch.isWhitespace else { return nil }
+        return t
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: KeyboardTheme.keyCornerRadius).cgPath
         iconView.frame = bounds
-        if hintLabel.isHidden {
-            mainLabel.frame = bounds.insetBy(dx: 2, dy: 0)
-        } else {
+        let hasHint = !hintLabel.isHidden
+        if hasHint {
             hintLabel.frame = CGRect(x: 0, y: 2, width: bounds.width, height: 11)
-            mainLabel.frame = CGRect(x: 2, y: 8, width: bounds.width - 4, height: bounds.height - 9)
+            mainLabel.frame = CGRect(x: 2, y: 6, width: bounds.width - 4, height: bounds.height - 8)
+        } else {
+            mainLabel.frame = bounds.insetBy(dx: 2, dy: 0)
         }
+        if let t = opticalText, let font = mainLabel.font, let img = GlyphInk.image(t, font: font) {
+            // 无副符号墨迹中心对齐键心；有副符号时整体下移 2.5pt 给顶部提示让位
+            glyphView.image = img
+            glyphView.accessibilityLabel = t
+            let cy = bounds.midY + (hasHint ? 2.5 : 0)
+            glyphView.frame = CGRect(x: bounds.midX - img.size.width / 2, y: cy - img.size.height / 2,
+                                     width: img.size.width, height: img.size.height)
+            glyphView.isHidden = false
+            mainLabel.isHidden = true
+        } else {
+            glyphView.isHidden = true
+            mainLabel.isHidden = false
+        }
+    }
+}
+
+/// 把单个字符按 CoreText 实际墨迹边界（CTLineGetImageBounds）裁成模板图，含回退字体（如 PingFang 的全角标点）。
+enum GlyphInk {
+    private static var cache: [String: UIImage] = [:]
+
+    static func image(_ text: String, font: UIFont) -> UIImage? {
+        let key = "\(text)|\(font.fontName)|\(font.pointSize)"
+        if let img = cache[key] { return img }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: UIColor.black,
+        ]))
+        let ink = CTLineGetImageBounds(line, nil)
+        guard !ink.isNull, ink.width > 0, ink.height > 0 else { return nil }
+        let pad: CGFloat = 1
+        let size = CGSize(width: ceil(ink.width + pad * 2), height: ceil(ink.height + pad * 2))
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            let cg = ctx.cgContext
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: 1, y: -1)
+            // 墨迹框放在图中央（四周各留约 1pt），图几何中心即墨迹中心
+            cg.textPosition = CGPoint(x: (size.width - ink.width) / 2 - ink.minX,
+                                      y: (size.height - ink.height) / 2 - ink.minY)
+            CTLineDraw(line, cg)
+        }.withRenderingMode(.alwaysTemplate)
+        cache[key] = img
+        return img
     }
 }
 
@@ -134,66 +240,6 @@ final class KeyGridView: UIView {
     }
 }
 
-// C6: 表情面板：格子无底色，按屏宽等分列宽，点一下即上屏。
-final class EmojiPanel: UIScrollView {
-    var onPick: ((String) -> Void)?
-    private var labels: [UILabel] = []
-
-    static let emojis: [String] = [
-        "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
-        "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩",
-        "😘", "😗", "😋", "😛", "😜", "🤪", "😝", "🤗",
-        "🤭", "🤫", "🤔", "🤐", "🤨", "😐", "😑", "😶",
-        "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "😴",
-        "😷", "🤒", "🤕", "🤢", "🤮", "🥵", "🥶", "😵",
-        "🤯", "🤠", "🥳", "😎", "🤓", "🧐", "😕", "😟",
-        "🙁", "😮", "😯", "😲", "😳", "🥺", "😦", "😨",
-        "😰", "😥", "😢", "😭", "😱", "😖", "😣", "😞",
-        "👍", "👎", "👏", "🙌", "🤝", "🙏", "💪", "👌",
-        "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "✨",
-        "🎉", "🔥", "💯", "✅", "❌", "⭐", "🌙", "☀️",
-    ]
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        showsVerticalScrollIndicator = false
-        KeyboardTheme.disableEdgeEffects(self)
-        for e in Self.emojis {
-            let l = UILabel()
-            l.text = e
-            l.font = .systemFont(ofSize: 27)
-            l.textAlignment = .center
-            addSubview(l)
-            labels.append(l)
-        }
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    private var columns: Int { max(7, Int(bounds.width / 46)) }
-    private let rowHeight: CGFloat = 44
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let cols = columns
-        let w = bounds.width / CGFloat(cols)
-        for (i, l) in labels.enumerated() {
-            l.frame = CGRect(x: CGFloat(i % cols) * w, y: CGFloat(i / cols) * rowHeight, width: w, height: rowHeight)
-        }
-        let rowsCount = (labels.count + cols - 1) / cols
-        contentSize = CGSize(width: bounds.width, height: CGFloat(rowsCount) * rowHeight)
-    }
-
-    @objc private func tap(_ gr: UITapGestureRecognizer) {
-        let p = gr.location(in: self)
-        let cols = columns
-        let idx = Int(p.y / rowHeight) * cols + Int(p.x / (bounds.width / CGFloat(cols)))
-        guard idx >= 0, idx < Self.emojis.count else { return }
-        onPick?(Self.emojis[idx])
-    }
-}
-
 enum ShiftState { case off, once, locked }
 
 // C2, C3, C6: 微信输入法风格 26 键 / 数字符号 / 九宫格数字 / 全符号 / 表情 / 剪贴板 / 展开候选面板，
@@ -207,6 +253,8 @@ final class KeyboardView: UIView {
     var onReturn: (() -> Void)?
     var onToggleLang: (() -> Void)?
     var onSelectCandidate: ((Int) -> Void)?
+    /// 展开候选面板滚到接近底部且还有候选时，请求续读下一批
+    var onLoadMoreCandidates: (() -> Void)?
     var onRefreshClipboard: (() -> Void)?
     var onPasteClipboard: (() -> Void)?
     var onMoveCursor: ((Int) -> Void)?
@@ -225,6 +273,8 @@ final class KeyboardView: UIView {
     private var returnLabel = "换行"
     private var showGlobe = false
     private var candidates: [QiCandidate] = []
+    private var hasMoreCandidates = false
+    private var moreRequestedAt = -1
     private var latestClip: String?
     private var hasFullAccess = true
 
@@ -232,10 +282,12 @@ final class KeyboardView: UIView {
     private var grids: [KeyboardPage: KeyGridView] = [:]
     private let panelBody = UIView()
     private let panelFooter = KeyGridView()
-    private let emojiPanel = EmojiPanel()
+    /// 微信风分类表情面板（含底部分类导航）；它的四个主标签放在顶栏里，见 emojiTabBar
+    let emojiBoard = EmojiBoard()
+    var emojiTabBar: UIView { emojiBoard.tabBar }
     private let clipCard = UIView()
     private let clipLabel = UILabel()
-    private let candScroll = UIScrollView()
+    private let candScroll = DragScrollView()
     private var candButtons: [UIButton] = []
 
     private final class TouchState {
@@ -255,7 +307,7 @@ final class KeyboardView: UIView {
 
     private var touchStates: [ObjectIdentifier: TouchState] = [:]
     private var repeatTimer: Timer?
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
+    private let haptics = KeyHaptics.shared
     private let slideHaptic = UISelectionFeedbackGenerator()
 
     static let contentInsets = UIEdgeInsets(top: 6, left: 2.5, bottom: 6, right: 2.5)
@@ -288,11 +340,17 @@ final class KeyboardView: UIView {
         content.addSubview(panelBody)
         content.addSubview(panelFooter)
 
-        emojiPanel.onPick = { [weak self] e in
-            self?.haptic.impactOccurred()
-            self?.onDirectText?(e)
+        emojiBoard.isHidden = true
+        emojiBoard.onPick = { [weak self] text in
+            self?.haptics.fire(.light)
+            self?.onDirectText?(text)
         }
-        panelBody.addSubview(emojiPanel)
+        emojiBoard.onKeyDown = { [weak self] in self?.haptics.fire(.key) }
+        emojiBoard.onBack = { [weak self] in self?.closePanel() }
+        emojiBoard.onSpace = { [weak self] in self?.onSpace?() }
+        emojiBoard.onBackspaceDown = { [weak self] in self?.startBackspaceRepeat() }
+        emojiBoard.onBackspaceUp = { [weak self] in self?.stopBackspaceRepeat() }
+        addSubview(emojiBoard)
 
         clipCard.backgroundColor = KeyboardTheme.pillBack
         clipCard.layer.cornerRadius = 12
@@ -303,6 +361,7 @@ final class KeyboardView: UIView {
         panelBody.addSubview(clipCard)
 
         candScroll.showsVerticalScrollIndicator = false
+        candScroll.delegate = self
         KeyboardTheme.disableEdgeEffects(candScroll)
         panelBody.addSubview(candScroll)
 
@@ -319,18 +378,19 @@ final class KeyboardView: UIView {
         if currentPage.isKeyGrid { previousPage = currentPage }
         currentPage = p
         for (page, g) in grids { g.isHidden = page != p }
-        let isPanel = !p.isKeyGrid
+        // 表情面板占满整个键区（主体 4 整行 + 44pt 分类底栏），其余面板共用「← 空格 退格」底栏
+        let isPanel = !p.isKeyGrid && p != .emoji
         panelBody.isHidden = !isPanel
         panelFooter.isHidden = !isPanel
-        emojiPanel.isHidden = p != .emoji
+        emojiBoard.isHidden = p != .emoji
         clipCard.isHidden = p != .clipboard
         candScroll.isHidden = p != .candidates
         if isPanel {
             panelFooter.setRows([p == .clipboard ? KeyboardLayout.clipboardFooter : KeyboardLayout.panelFooter])
             if p == .clipboard { refreshClipboardPanel() }
             if p == .candidates { rebuildCandidates() }
-            if p == .emoji { emojiPanel.setContentOffset(.zero, animated: false) }
         }
+        if p == .emoji { emojiBoard.prepareForShow() }
         refreshDynamic()
         setNeedsLayout()
         onPageChange?(p)
@@ -340,7 +400,7 @@ final class KeyboardView: UIView {
     func closePanel() { setPage(previousPage) }
 
     func configure(asciiMode: Bool, schemeTitle: String, returnLabel: String, showGlobe: Bool,
-                   candidates: [QiCandidate], latestClip: String?, hasFullAccess: Bool) {
+                   candidates: [QiCandidate], hasMoreCandidates: Bool, latestClip: String?, hasFullAccess: Bool) {
         if self.showGlobe != showGlobe {
             self.showGlobe = showGlobe
             grids[.qwerty]?.setRows(KeyboardLayout.qwerty(showGlobe: showGlobe))
@@ -351,10 +411,19 @@ final class KeyboardView: UIView {
         self.asciiMode = asciiMode
         self.schemeTitle = schemeTitle
         self.returnLabel = returnLabel
+        let previous = self.candidates
         self.candidates = candidates
+        self.hasMoreCandidates = hasMoreCandidates
         self.latestClip = latestClip
         self.hasFullAccess = hasFullAccess
-        if currentPage == .candidates && candChanged { rebuildCandidates() }
+        if currentPage == .candidates && candChanged {
+            // 续读只在末尾追加：保留已有按钮与滚动位置，避免翻页时跳回顶部
+            if !previous.isEmpty, candidates.count > previous.count, Array(candidates.prefix(previous.count)) == previous {
+                appendCandidates(from: previous.count)
+            } else {
+                rebuildCandidates()
+            }
+        }
         if currentPage == .clipboard && clipChanged { refreshClipboardPanel() }
         refreshDynamic()
     }
@@ -369,25 +438,32 @@ final class KeyboardView: UIView {
 
     private func refresh(_ c: KeyCell) {
         let s = c.spec
+        // 副符号显隐的唯一来源：没有副符号的键（123 / 中 / 空格 / 换行 / 返回…）一律隐藏，文字居中
         switch s.action {
-        case .letter:
-            c.setHint(s.hint)
+        case .letter: c.setHint(s.hint)
+        case .text: c.setHint(asciiMode ? (s.asciiHint ?? s.hint) : s.hint)
+        default: c.setHint(nil)
+        }
+        switch s.action {
+        case .letter(let ch):
+            // Shift 关显示小写 22pt；单次 / 锁定大写显示大写 20.5pt（tokens.json letterLower / letterUpper）
+            let upper = shiftState != .off
+            c.setText(upper ? ch.uppercased() : ch,
+                      font: .systemFont(ofSize: upper ? KeyboardTheme.letterUpperSize : KeyboardTheme.letterLowerSize))
         case .text:
-            c.mainLabel.text = asciiMode ? (s.asciiLabel ?? s.label) : s.label
-            c.setHint(asciiMode ? (s.asciiHint ?? s.hint) : s.hint)
+            c.setText(asciiMode ? (s.asciiLabel ?? s.label) : s.label)
         case .shift:
             c.setIcon(shiftState == .off ? .shift : (shiftState == .once ? .shiftOnce : .shiftLock))
         case .space:
             if s.label.isEmpty {
-                // C2: 空格键中间以浅色小字显示当前输入方案
-                c.mainLabel.text = asciiMode ? "英文" : schemeTitle
-                c.mainLabel.font = .systemFont(ofSize: 13)
-                c.mainLabel.textColor = KeyboardTheme.hint
+                // C2: 只有 QWERTY 空格键显示当前输入方案（15pt 次级色），其他页显示「空格」
+                c.setText(asciiMode ? "英文" : schemeTitle,
+                          font: .systemFont(ofSize: KeyboardTheme.schemeSize), color: KeyboardTheme.secondaryText)
             }
         case .toggleAscii:
-            c.mainLabel.text = asciiMode ? "英" : "中"
+            c.setText(asciiMode ? "英" : "中")
         case .returnKey:
-            c.mainLabel.text = returnLabel
+            c.setText(returnLabel)
         case .command("paste"):
             c.enabled = hasFullAccess && !(latestClip?.isEmpty ?? true)
         default:
@@ -414,6 +490,7 @@ final class KeyboardView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         content.frame = bounds.inset(by: Self.contentInsets)
+        emojiBoard.frame = bounds
         let b = content.bounds
         for g in grids.values { g.frame = b }
         let rowH = KeyboardTheme.keyHeight
@@ -421,7 +498,6 @@ final class KeyboardView: UIView {
         panelFooter.frame = CGRect(x: 0, y: b.height - footerH, width: b.width, height: footerH)
         panelBody.frame = CGRect(x: 0, y: 0, width: b.width, height: b.height - footerH - KeyboardTheme.verticalGap)
         let pb = panelBody.bounds
-        emojiPanel.frame = pb
         candScroll.frame = pb
         clipCard.frame = pb.insetBy(dx: KeyboardTheme.horizontalGap / 2, dy: 0)
         let textArea = clipCard.bounds.insetBy(dx: 14, dy: 12)
@@ -449,24 +525,40 @@ final class KeyboardView: UIView {
 
     private func rebuildCandidates() {
         candButtons.forEach { $0.removeFromSuperview() }
-        candButtons = candidates.enumerated().map { idx, c in
+        candButtons = []
+        moreRequestedAt = -1
+        appendCandidates(from: 0)
+        candScroll.setContentOffset(.zero, animated: false)
+    }
+
+    private func appendCandidates(from start: Int) {
+        for idx in start..<candidates.count {
             let b = UIButton(type: .custom)
-            b.setTitle(c.text, for: .normal)
+            b.setTitle(candidates[idx].text, for: .normal)
             b.setTitleColor(idx == 0 ? KeyboardTheme.candidateHighlight : KeyboardTheme.text, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 18, weight: idx == 0 ? .medium : .regular)
+            b.titleLabel?.font = .systemFont(ofSize: KeyboardTheme.candidateSize, weight: idx == 0 ? .medium : .regular)
             b.titleLabel?.adjustsFontSizeToFitWidth = true
             b.titleLabel?.minimumScaleFactor = 0.6
             b.backgroundColor = KeyboardTheme.keyBack
             b.layer.cornerRadius = KeyboardTheme.keyCornerRadius
+            // 索引是 Rime 全局候选索引，续读追加后仍然准确
             b.addAction(UIAction { [weak self] _ in
-                self?.haptic.impactOccurred()
+                self?.haptics.fire(.light)
                 self?.onSelectCandidate?(idx)
             }, for: .touchUpInside)
             candScroll.addSubview(b)
-            return b
+            candButtons.append(b)
         }
-        candScroll.setContentOffset(.zero, animated: false)
         layoutCandidates()
+    }
+
+    /// 展开面板滚到距底部不足两屏时续读下一批候选（每个候选数只请求一次）。
+    private func requestMoreCandidatesIfNeeded() {
+        guard currentPage == .candidates, hasMoreCandidates, moreRequestedAt != candidates.count else { return }
+        let remaining = candScroll.contentSize.height - (candScroll.contentOffset.y + candScroll.bounds.height)
+        guard remaining < candScroll.bounds.height * 2 else { return }
+        moreRequestedAt = candidates.count
+        onLoadMoreCandidates?()
     }
 
     private func layoutCandidates() {
@@ -479,6 +571,7 @@ final class KeyboardView: UIView {
         }
         let rowsCount = (candButtons.count + cols - 1) / cols
         candScroll.contentSize = CGSize(width: candScroll.bounds.width, height: CGFloat(rowsCount) * (h + gap))
+        requestMoreCandidatesIfNeeded()
     }
 
     // MARK: - 触摸
@@ -488,7 +581,7 @@ final class KeyboardView: UIView {
     }
 
     private func cell(at p: CGPoint) -> KeyCell? {
-        guard let g = activeGrid else { return nil }
+        guard currentPage != .emoji, let g = activeGrid else { return nil }
         if !currentPage.isKeyGrid && panelBody.frame.contains(content.convert(p, from: self)) { return nil }
         return g.cell(at: g.convert(p, from: self))
     }
@@ -508,7 +601,7 @@ final class KeyboardView: UIView {
             touchStates[ObjectIdentifier(t)] = st
             guard let c else { continue }
             c.pressed = true
-            haptic.impactOccurred()
+            haptics.fire(.key)
             switch c.spec.action {
             case .backspace:
                 st.consumed = true
@@ -539,7 +632,7 @@ final class KeyboardView: UIView {
                 if delta != 0 {
                     onMoveCursor?(delta)
                     st.lastSlideX += CGFloat(delta) * step
-                    slideHaptic.selectionChanged()
+                    if haptics.level != .off { slideHaptic.selectionChanged() }
                 }
                 continue
             }
@@ -594,7 +687,7 @@ final class KeyboardView: UIView {
         st.longPressTimer = Timer.scheduledTimer(withTimeInterval: KeyboardTheme.longPress, repeats: false) { [weak self, weak st] _ in
             guard let self, let st, !st.consumed, !st.sliding else { return }
             st.consumed = true
-            self.haptic.impactOccurred()
+            self.haptics.fire(.longPress)
             self.onDirectText?(text)
         }
     }
@@ -643,5 +736,11 @@ final class KeyboardView: UIView {
         case .command("paste"): if c.enabled { onPasteClipboard?() }
         case .backspace, .globe, .command: break
         }
+    }
+}
+
+extension KeyboardView: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === candScroll { requestMoreCandidatesIfNeeded() }
     }
 }

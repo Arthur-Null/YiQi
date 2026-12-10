@@ -6,7 +6,7 @@ style:
   auto_caps: false
   candidate_padding: 10
   candidate_spacing: 0.0
-  candidate_text_size: 20
+  candidate_text_size: 19
   candidate_view_height: 42
   candidate_corner_radius: 6
   comment_height: 12
@@ -18,7 +18,7 @@ style:
   keyboard_padding_bottom: 3
   keyboard_padding_land: 60
   key_height: 44
-  key_long_text_size: 15
+  key_long_text_size: 14
   key_text_size: 21
   key_width: 10.0
   label_text_size: 15
@@ -49,7 +49,7 @@ preedit:
   top_start_radius: 8
   top_end_radius: 8
   foreground:
-    font_size: 15
+    font_size: 13
 
 window:
   insets:
@@ -78,6 +78,7 @@ preset_color_schemes:
     border_color: 0xE4E6EB
     candidate_separator_color: 0x00E4E6EB
     text_color: 0x1F1F1F
+    secondary_text: 0x6B6F78
     text_back_color: 0xFFFFFF
     hilited_text_color: 0x2FB36D
     hilited_back_color: 0xFFFFFF
@@ -120,6 +121,7 @@ preset_color_schemes:
     border_color: 0x1E1E20
     candidate_separator_color: 0x001E1E20
     text_color: 0xE8E8E8
+    secondary_text: 0xB8BAC1
     text_back_color: 0x2E2E30
     hilited_text_color: 0x3CC87D
     hilited_back_color: 0x2E2E30

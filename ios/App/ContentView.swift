@@ -78,6 +78,19 @@ struct ContentView: View {
                 }
                 .listRowBackground(Color.qiCard)
 
+                // 按键触感：关闭 / 轻柔（默认）/ 标准，键盘下次弹出即生效
+                Section {
+                    Picker("按键触感", selection: $model.haptic) {
+                        ForEach(QiHaptic.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("按键触感")
+                } footer: {
+                    Text("打字时的轻微震动。需要在系统设置里为一炁输入法开启「允许完全访问」才会生效。")
+                }
+                .listRowBackground(Color.qiCard)
+
                 // C3, C5, C7: 剪贴板同步
                 Section {
                     HStack(spacing: 8) {

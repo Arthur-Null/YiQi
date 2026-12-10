@@ -15,6 +15,19 @@ struct QiHotkey: Equatable {
     var label: String
 }
 
+// 按键触感档位：设置页选择，键盘扩展每次弹出时读取。
+enum QiHaptic: String, CaseIterable {
+    case off, light, standard
+
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .light: return "轻柔"
+        case .standard: return "标准"
+        }
+    }
+}
+
 struct CachedClip: Codable, Equatable {
     var text: String
     var ts: Int64
@@ -133,6 +146,42 @@ enum QiStore {
                 try? FileManager.default.removeItem(at: f)
             }
         }
+    }
+
+    // 按键触感（关闭 / 轻柔 / 标准），默认轻柔；写在 App Group 里，键盘下次弹出即生效。
+    static var haptic: QiHaptic {
+        get {
+            let f = containerDir.appendingPathComponent("haptic.txt")
+            guard let s = try? String(contentsOf: f, encoding: .utf8),
+                  let h = QiHaptic(rawValue: s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return .light }
+            return h
+        }
+        set {
+            try? newValue.rawValue.write(to: containerDir.appendingPathComponent("haptic.txt"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    // 表情面板「最近」：最多 48 个不同表情，最近一次点选的排最前；只在真正上屏时记录。
+    static let recentEmojiLimit = 48
+
+    static var recentEmojis: [String] {
+        let f = containerDir.appendingPathComponent("recent-emoji.json")
+        guard let d = try? Data(contentsOf: f), let list = try? JSONDecoder().decode([String].self, from: d) else { return [] }
+        return Array(list.prefix(recentEmojiLimit))
+    }
+
+    static func recordEmoji(_ emoji: String) {
+        guard !emoji.isEmpty else { return }
+        var list = recentEmojis.filter { $0 != emoji }
+        list.insert(emoji, at: 0)
+        saveRecentEmojis(Array(list.prefix(recentEmojiLimit)))
+    }
+
+    static func clearRecentEmojis() { saveRecentEmojis([]) }
+
+    private static func saveRecentEmojis(_ list: [String]) {
+        let f = containerDir.appendingPathComponent("recent-emoji.json")
+        if let d = try? JSONEncoder().encode(list) { try? d.write(to: f, options: .atomic) }
     }
 
     // C1: 雾凇拼音农历脚本依赖用户目录下的 lua/lunar.db，首次启动补齐。

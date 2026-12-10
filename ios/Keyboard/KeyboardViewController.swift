@@ -31,6 +31,7 @@ final class KeyboardViewController: UIInputViewController {
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
+        topBar.emojiHeader = keyboardView.emojiTabBar
         wireCallbacks()
         engine.startIfNeeded()
         currentSnapshot = engine.snapshot()
@@ -42,6 +43,9 @@ final class KeyboardViewController: UIInputViewController {
         engine.startIfNeeded()
         engine.syncSchemaFromStore()
         currentSnapshot = engine.snapshot()
+        // 按键触感档位在主 App 设置页修改，经 App Group 共享；每次弹出键盘时读取并预热震动器
+        KeyHaptics.shared.level = QiStore.haptic
+        KeyHaptics.shared.prepare()
 
         // C3: 键盘弹出时连接中转同步剪贴板；若刚收到其他设备复制的文本，立即在候选栏展示并写入系统剪贴板。
         if hasFullAccess {
@@ -101,6 +105,7 @@ final class KeyboardViewController: UIInputViewController {
         topBar.onOpenSettings = { [weak self] in self?.openHostApp() }
         topBar.onToggleScheme = { [weak self] in self?.toggleScheme() }
         topBar.onSelectCandidate = { [weak self] idx in self?.selectCandidate(idx) }
+        topBar.onLoadMoreCandidates = { [weak self] in self?.loadMoreCandidates() }
         topBar.onToggleExpandCandidates = { [weak self] in self?.togglePanel(.candidates) }
         topBar.onTapClipboardSuggestion = { [weak self] text in
             guard let self else { return }
@@ -128,6 +133,7 @@ final class KeyboardViewController: UIInputViewController {
             self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
         }
         keyboardView.onSelectCandidate = { [weak self] idx in self?.selectCandidate(idx) }
+        keyboardView.onLoadMoreCandidates = { [weak self] in self?.loadMoreCandidates() }
         keyboardView.onPageChange = { [weak self] _ in self?.refreshUI() }
         keyboardView.onPasteClipboard = { [weak self] in
             guard let self, let t = QiStore.latestClip?.text, !t.isEmpty else { return }
@@ -243,6 +249,13 @@ final class KeyboardViewController: UIInputViewController {
         apply(snap)
     }
 
+    // 候选按需分页：横向候选栏或展开面板滚到末端时续读一批，已有候选与索引不变
+    private func loadMoreCandidates() {
+        guard currentSnapshot.isComposing, currentSnapshot.hasMoreCandidates else { return }
+        currentSnapshot = engine.loadMoreCandidates(batchSize: 60)
+        refreshUI()
+    }
+
     private func apply(_ snap: QiRimeSnapshot) {
         if !snap.committed.isEmpty {
             textDocumentProxy.insertText(snap.committed)
@@ -272,7 +285,8 @@ final class KeyboardViewController: UIInputViewController {
         topBar.update(
             snapshot: currentSnapshot,
             clipSuggestion: clipSuggestion,
-            expanded: keyboardView.currentPage == .candidates
+            expanded: keyboardView.currentPage == .candidates,
+            showEmojiTabs: keyboardView.currentPage == .emoji
         )
         keyboardView.configure(
             asciiMode: currentSnapshot.asciiMode,
@@ -280,6 +294,7 @@ final class KeyboardViewController: UIInputViewController {
             returnLabel: returnKeyLabel,
             showGlobe: needsInputModeSwitchKey,
             candidates: currentSnapshot.candidates,
+            hasMoreCandidates: currentSnapshot.hasMoreCandidates,
             latestClip: QiStore.latestClip?.text,
             hasFullAccess: hasFullAccess
         )

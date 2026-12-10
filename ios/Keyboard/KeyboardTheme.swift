@@ -27,6 +27,8 @@ enum KeyboardTheme {
     static let accentText = UIColor.white
     static let text = dynamic(light: 0x1F1F1F, dark: 0xF5F5F7)
     static let hint = dynamic(light: 0x8E929B, dark: 0xA6A6AC)
+    /// 空格键方案名、表情面板未选中标签等次级文字（tokens.json secondaryText）
+    static let secondaryText = dynamic(light: 0x6B6F78, dark: 0xB8BAC1)
     static let candidateHighlight = dynamic(light: 0x2FB36D, dark: 0x3CC87D)
     static let pillBack = dynamic(light: 0xFFFFFF, dark: 0x2E2E30)
 
@@ -38,6 +40,27 @@ enum KeyboardTheme {
     static let verticalGap: CGFloat = 9
     static let longPress: TimeInterval = 0.42
     static let clipboardSuggestionTimeout: Int64 = 100_000
+
+    // 字号角色，取自 design/tokens.json mobileKeyboard.typography（iOS 列）
+    static let letterLowerSize: CGFloat = 22
+    static let letterUpperSize: CGFloat = 20.5
+    static let hintSize: CGFloat = 9
+    static let digitsSize: CGFloat = 20
+    static let functionLatinSize: CGFloat = 15
+    static let functionCJKSize: CGFloat = 15
+    static let schemeSize: CGFloat = 15
+    static let candidateSize: CGFloat = 19
+    static let preeditSize: CGFloat = 13
+    static let panelTabSize: CGFloat = 14
+    static let emojiSize: CGFloat = 27
+
+    // 表情面板，取自 design/tokens.json mobileKeyboard.emojiPanel
+    static let emojiRowHeight: CGFloat = 40
+    static let emojiVisibleRows = 4
+    static let emojiBodyPadding: CGFloat = 11
+    static let emojiFooterHeight: CGFloat = 44
+    static let emojiFooterKeyWidth: CGFloat = 44
+    static let emojiCategoryWidth: CGFloat = 36
 
     /// iOS 26 起滚动视图默认在边缘加模糊渐隐；候选栏只有一行高，上下两条模糊带会把整行候选糊掉，键盘里一律关闭。
     /// CI 的 Xcode 16（iOS 18 SDK）编译期没有这组 API：新编译器直接调用，旧编译器走 ObjC 运行时，

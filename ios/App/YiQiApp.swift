@@ -15,6 +15,10 @@ final class AppModel: ObservableObject {
     @Published var keyboardEnabled = false
     @Published var update: QiUpdater.Release?
     @Published var updateMessage: String?
+    // 按键触感档位写入 App Group，键盘下次弹出即生效
+    @Published var haptic = QiStore.haptic {
+        didSet { QiStore.haptic = haptic }
+    }
     @Published var betaUpdates = QiStore.betaUpdates {
         didSet { QiStore.betaUpdates = betaUpdates; checkUpdate(manual: true) }
     }

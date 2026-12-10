@@ -13,6 +13,8 @@ struct QiRimeSnapshot: Equatable {
     var isComposing: Bool
     var schema: QiScheme
     var asciiMode: Bool
+    /// 候选还没读完：横向候选栏或展开面板滚到末端时调用 loadMoreCandidates 续读。
+    var hasMoreCandidates = false
 }
 
 // C1, C2: iOS 键盘扩展直接调用 librime C API，加载随应用打包的雾凇词库与 qi_switch.lua。
@@ -22,6 +24,12 @@ final class QiRimeEngine {
     private let api: UnsafeMutablePointer<RimeApi>
     private var started = false
     private var session: RimeSessionId = 0
+
+    // 候选按需分页：首屏读 40 项，滚到末端再按批续读；索引始终是 Rime 候选列表的全局 0 基索引。
+    static let firstCandidateBatch = 40
+    private var candidateLimit = QiRimeEngine.firstCandidateBatch
+    /// 当前分页对应的组合串与方案；任何一项变化都回到首屏，绝不把旧组合串的分页带到新组合串。
+    private var pagedKey = ""
 
     private init() {
         api = rime_get_api()!
@@ -90,7 +98,7 @@ final class QiRimeEngine {
     // 正在输入时不做（会重启引擎）；返回 false 表示稍后再试。
     func syncUserData() -> Bool {
         guard started, !snapshot().isComposing else { return false }
-        api.pointee.destroy_session(session)
+        _ = api.pointee.destroy_session(session)
         api.pointee.finalize()
         started = false
         session = 0
@@ -137,6 +145,7 @@ final class QiRimeEngine {
     @discardableResult
     func toggleAsciiMode() -> QiRimeSnapshot {
         startIfNeeded()
+        resetCandidatePaging()
         api.pointee.set_option(session, "ascii_mode", asciiMode ? 0 : 1)
         return snapshot(committed: "")
     }
@@ -145,6 +154,7 @@ final class QiRimeEngine {
     @discardableResult
     func switchScheme(_ target: QiScheme) -> QiRimeSnapshot {
         startIfNeeded()
+        resetCandidatePaging()
         QiStore.requestScheme(target)
         let prevInput = api.pointee.get_input(session).map { String(cString: $0) } ?? ""
         _ = target.rawValue.withCString { api.pointee.select_schema(session, $0) }
@@ -156,6 +166,7 @@ final class QiRimeEngine {
 
     func processKey(code: Int32, mask: Int32 = 0) -> (handled: Bool, snapshot: QiRimeSnapshot) {
         startIfNeeded()
+        resetCandidatePaging()
         let handled = api.pointee.process_key(session, code, mask) != 0
         let committed = consumeCommit()
         return (handled, snapshot(committed: committed))
@@ -163,13 +174,16 @@ final class QiRimeEngine {
 
     func selectCandidate(at index: Int) -> QiRimeSnapshot {
         startIfNeeded()
+        // select_candidate 用全局索引；分页续读时 Rime 已备好这些候选，选第 74 位也能准确上屏
         _ = api.pointee.select_candidate(session, index)
+        resetCandidatePaging()
         let committed = consumeCommit()
         return snapshot(committed: committed)
     }
 
     func commitComposition() -> QiRimeSnapshot {
         startIfNeeded()
+        resetCandidatePaging()
         _ = api.pointee.commit_composition(session)
         let committed = consumeCommit()
         return snapshot(committed: committed)
@@ -177,8 +191,28 @@ final class QiRimeEngine {
 
     func clearComposition() -> QiRimeSnapshot {
         startIfNeeded()
+        resetCandidatePaging()
         api.pointee.clear_composition(session)
         return snapshot(committed: "")
+    }
+
+    /// 在当前组合串上多读一批候选（默认 60 项），已显示的候选与索引保持不变。
+    func loadMoreCandidates(batchSize: Int = 60) -> QiRimeSnapshot {
+        guard started, session != 0 else { return snapshot() }
+        if pagedKey == currentPagingKey() {
+            candidateLimit += max(1, batchSize)
+        }
+        return snapshot()
+    }
+
+    private func resetCandidatePaging() {
+        candidateLimit = Self.firstCandidateBatch
+        pagedKey = ""
+    }
+
+    private func currentPagingKey() -> String {
+        let input = api.pointee.get_input(session).map { String(cString: $0) } ?? ""
+        return input.isEmpty ? "" : "\(currentSchema().rawValue)\u{1}\(input)"
     }
 
     private func consumeCommit() -> String {
@@ -212,16 +246,25 @@ final class QiRimeEngine {
             highlighted = Int(ctx.menu.highlighted_candidate_index)
         }
 
-        // 读取最多 40 个候选词供横向滑动与展开面板使用
+        // 读取当前分页上限内的候选，供横向滑动与展开面板使用；多读一项用于判断后面是否还有。
+        let key = currentPagingKey()
+        if key != pagedKey {
+            pagedKey = key
+            candidateLimit = Self.firstCandidateBatch
+        }
+        var more = false
         var iter = RimeCandidateListIterator()
         if api.pointee.candidate_list_begin(session, &iter) != 0 {
             defer { api.pointee.candidate_list_end(&iter) }
-            while cands.count < 40 && api.pointee.candidate_list_next(&iter) != 0 {
+            while api.pointee.candidate_list_next(&iter) != 0 {
+                if cands.count >= candidateLimit {
+                    more = true
+                    break
+                }
+                // 空文本候选也占一个全局索引，用空串占位以保证点选索引与 Rime 一致
                 let text = iter.candidate.text.map { String(cString: $0) } ?? ""
                 let comment = iter.candidate.comment.map { String(cString: $0) } ?? ""
-                if !text.isEmpty {
-                    cands.append(QiCandidate(text: text, comment: comment))
-                }
+                cands.append(QiCandidate(text: text, comment: comment))
             }
         }
 
@@ -232,7 +275,8 @@ final class QiRimeEngine {
             highlightedIndex: highlighted,
             isComposing: !preedit.isEmpty || !cands.isEmpty,
             schema: currentSchema(),
-            asciiMode: asciiMode
+            asciiMode: asciiMode,
+            hasMoreCandidates: more
         )
     }
 }

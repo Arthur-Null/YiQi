@@ -8,7 +8,7 @@ enum KeyboardPage: Equatable {
 
 enum KeyStyle { case normal, fn, accent }
 
-enum KeyIcon { case shift, shiftOnce, shiftLock, backspace, emoji, pad, globe, back }
+enum KeyIcon { case shift, shiftOnce, shiftLock, backspace, emoji, pad, globe, back, settings, clipboard, chevronDown, chevronUp, space }
 
 enum KeyAction: Equatable {
     case letter(String)
@@ -53,7 +53,8 @@ enum RowItem {
 // C2, C3, C6: iOS 键盘布局逐项对齐 design/mobile-keyboard.json（安卓冻结 V1），宽度为整行百分比。
 enum KeyboardLayout {
     private static func letters(_ pairs: [(String, String)]) -> [RowItem] {
-        pairs.map { .key(KeySpec(action: .letter($0.0), label: $0.0.uppercased(), hint: $0.1, width: 10)) }
+        // 字母键标签随 Shift 在小写 / 大写之间切换（KeyboardView.refresh），这里存小写
+        pairs.map { .key(KeySpec(action: .letter($0.0), label: $0.0, hint: $0.1, width: 10)) }
     }
 
     private static func texts(_ list: [String], width: CGFloat) -> [RowItem] {
@@ -62,7 +63,8 @@ enum KeyboardLayout {
 
     private static let backspace = KeySpec(action: .backspace, icon: .backspace, width: 13.5, style: .fn)
     private static func returnKey(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .returnKey, width: w, style: .fn)) }
-    private static func back(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .page(.qwerty), label: "返回", width: w, style: .accent)) }
+    // 与安卓一致：返回键用箭头图标而不是「返回」二字
+    private static func back(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .page(.qwerty), icon: .back, width: w, style: .accent)) }
 
     static func rows(for page: KeyboardPage, showGlobe: Bool) -> [[RowItem]] {
         switch page {
@@ -173,7 +175,7 @@ enum KeyboardLayout {
         ],
     ]
 
-    // 表情 / 剪贴板 / 展开候选面板底栏：← | 空格 | 退格
+    // 剪贴板 / 展开候选面板底栏：← | 空格 | 退格（表情面板有自己的分类导航底栏，见 EmojiBoard）
     static let panelFooter: [RowItem] = [
         .key(KeySpec(action: .previousPage, icon: .back, width: 20, style: .fn)),
         .key(KeySpec(action: .space, label: "空格", width: 60)),
