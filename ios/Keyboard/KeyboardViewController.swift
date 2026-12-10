@@ -51,6 +51,8 @@ final class KeyboardViewController: UIInputViewController {
         ])
 
         topBar.emojiHeader = keyboardView.emojiTabBar
+        // 顶行键的长按 / 上滑气泡要能盖到候选栏上：承载在整个键盘根视图里
+        keyboardView.popupHost = view
         wireCallbacks()
         engine.startIfNeeded()
         currentSnapshot = engine.snapshot()

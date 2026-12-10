@@ -5,40 +5,40 @@ preset_keyboards:
     width: 10
     height: 40
     keys:
-    - {click: q, long_click: '1'}
-    - {click: w, long_click: '2'}
-    - {click: e, long_click: '3'}
-    - {click: r, long_click: '4'}
-    - {click: t, long_click: '5'}
-    - {click: y, long_click: '6'}
-    - {click: u, long_click: '7'}
-    - {click: i, long_click: '8'}
-    - {click: o, long_click: '9'}
-    - {click: p, long_click: '0'}
+    - {click: q, swipe_up: {commit: '1', label: '1'}, popup: ['^Q', 'q']}
+    - {click: w, swipe_up: {commit: '2', label: '2'}, popup: ['^W', 'w']}
+    - {click: e, swipe_up: {commit: '3', label: '3'}, popup: ['^E', 'e', 'ē', 'é', 'ě', 'è']}
+    - {click: r, swipe_up: {commit: '4', label: '4'}, popup: ['^R', 'r']}
+    - {click: t, swipe_up: {commit: '5', label: '5'}, popup: ['^T', 't']}
+    - {click: y, swipe_up: {commit: '6', label: '6'}, popup: ['y', '^Y']}
+    - {click: u, swipe_up: {commit: '7', label: '7'}, popup: ['ū', 'ú', 'ǔ', 'ù', '^U', 'u']}
+    - {click: i, swipe_up: {commit: '8', label: '8'}, popup: ['ī', 'í', 'ǐ', 'ì', '^I', 'i']}
+    - {click: o, swipe_up: {commit: '9', label: '9'}, popup: ['ō', 'ó', 'ǒ', 'ò', 'o', '^O']}
+    - {click: p, swipe_up: {commit: '0', label: '0'}, popup: ['p', '^P']}
     - {width: 5}
-    - {click: a, long_click: '-'}
-    - {click: s, long_click: '/'}
-    - {click: d, long_click: ':'}
-    - {click: f, long_click: ';'}
-    - {click: g, long_click: '('}
-    - {click: h, long_click: ')'}
-    - {click: j, long_click: '~'}
-    - {click: k, long_click: '“'}
-    - {click: l, long_click: '”'}
+    - {click: a, swipe_up: {commit: '-', label: '-'}, popup: ['^A', 'a', 'ā', 'á', 'ǎ', 'à']}
+    - {click: s, swipe_up: {commit: '/', label: '/'}, popup: ['^S', 's']}
+    - {click: d, swipe_up: {commit: ':', label: ':'}, popup: ['^D', 'd']}
+    - {click: f, swipe_up: {commit: ';', label: ';'}, popup: ['^F', 'f']}
+    - {click: g, swipe_up: {commit: '(', label: '('}, popup: ['^G', 'g']}
+    - {click: h, swipe_up: {commit: ')', label: ')'}, popup: ['h', '^H']}
+    - {click: j, swipe_up: {commit: '~', label: '~'}, popup: ['j', '^J']}
+    - {click: k, swipe_up: {commit: '“', label: '“'}, popup: ['k', '^K']}
+    - {click: l, swipe_up: {commit: '”', label: '”'}, popup: ['l', '^L']}
     - {width: 5}
     - {click: Qi_shift, width: 13.5, key_back_color: fn_back, key_text_color: fn_text}
     - {width: 1.5}
-    - {click: z, long_click: '@'}
-    - {click: x, long_click: '.'}
-    - {click: c, long_click: '#'}
-    - {click: v, long_click: '、'}
-    - {click: b, long_click: '?'}
-    - {click: n, long_click: '!'}
-    - {click: m, long_click: '…'}
+    - {click: z, swipe_up: {commit: '@', label: '@'}, popup: ['^Z', 'z']}
+    - {click: x, swipe_up: {commit: '.', label: '.'}, popup: ['^X', 'x']}
+    - {click: c, swipe_up: {commit: '#', label: '#'}, popup: ['^C', 'c']}
+    - {click: v, swipe_up: {commit: '、', label: '、'}, popup: ['^V', 'v', 'ü', 'ǖ', 'ǘ', 'ǚ', 'ǜ']}
+    - {click: b, swipe_up: {commit: '?', label: '?'}, popup: ['^B', 'b']}
+    - {click: n, swipe_up: {commit: '!', label: '!'}, popup: ['^N', 'n']}
+    - {click: m, swipe_up: {commit: '…', label: '…'}, popup: ['m', '^M']}
     - {width: 1.5}
     - {click: Qi_backspace, width: 13.5, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Qi_digits, width: 19, key_text_size: 15, key_back_color: fn_back, key_text_color: fn_text}
-    - {click: ',', label: '，', long_click: '。', width: 10}
+    - {click: ',', label: '，', swipe_up: {commit: '。', label: '。'}, popup: ['^。', '？', '！', '、', '@', '…', '|', '^.', '?', '!', '@', ';', ':'], width: 10}
     - {click: space, width: 38, key_text_color: secondary_text}
     - {click: Qi_lang, width: 11, key_text_size: 14, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Return, width: 22, key_back_color: fn_back, key_text_color: fn_text}
@@ -101,7 +101,7 @@ preset_keyboards:
     - {click: '5', width: 21}
     - {click: '6', width: 21}
     - {click: Qi_space, width: 19}
-    - {click: '-', long_click: '+', width: 18, key_back_color: fn_back, key_text_color: fn_text}
+    - {click: '-', long_click: '+', swipe_up: {commit: '+', label: '+'}, width: 18, key_back_color: fn_back, key_text_color: fn_text}
     - {click: '7', width: 21}
     - {click: '8', width: 21}
     - {click: '9', width: 21}

@@ -262,6 +262,8 @@ final class KeyboardView: UIView {
     var globeTarget: (target: AnyObject, action: Selector)? { didSet { installGlobeButton() } }
     var onPageChange: ((KeyboardPage) -> Void)?
     var canSlideCursor: () -> Bool = { true }
+    /// 按键气泡的承载视图：由控制器设为整个键盘根视图，顶行键的长按气泡可以完整盖到候选栏上而不被裁掉
+    weak var popupHost: UIView?
 
     private(set) var currentPage: KeyboardPage = .qwerty
     private var previousPage: KeyboardPage = .qwerty
@@ -292,18 +294,41 @@ final class KeyboardView: UIView {
 
     private final class TouchState {
         var cell: KeyCell?
+        /// 手指落下时的键：上滑副符号以它为准，不随手指漂到上一行而改变
+        let origin: KeyCell?
         let start: CGPoint
+        /// 长按计时的起点（换键后重置），位移超过 12pt 取消长按
+        var pressAnchor: CGPoint
         var lastSlideX: CGFloat
         var sliding = false
         var consumed = false
         var longPressTimer: Timer?
+        /// 上滑预览态：松手上屏 swipeText
+        var swipeText: String?
+        var preview: KeyPopupView?
+        /// 长按多候选气泡已打开
+        var popup: KeyPopupView?
+        var popupCell: KeyCell?
 
         init(cell: KeyCell?, start: CGPoint) {
             self.cell = cell
+            origin = cell
             self.start = start
+            pressAnchor = start
             lastSlideX = start.x
         }
+
+        /// 普通点击态：未上滑、未横滑移光标、未打开长按气泡
+        var isPlainTap: Bool { !consumed && !sliding && swipeText == nil && popup == nil }
     }
+
+    // design/mobile-keyboard.json behaviors：上滑 18pt 且纵向占优 1.25 倍出副符号，回到 -8pt 以内退出；
+    // 横滑 16pt 且横向占优才移光标；长按 420ms 内位移须小于 12pt
+    private static let swipeUpTravel: CGFloat = 18
+    private static let swipeUpExit: CGFloat = -8
+    private static let dominance: CGFloat = 1.25
+    private static let slideTravel: CGFloat = 16
+    private static let longPressSlop: CGFloat = 12
 
     private var touchStates: [ObjectIdentifier: TouchState] = [:]
     private var repeatTimer: Timer?
@@ -588,12 +613,18 @@ final class KeyboardView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
-            // 快速连打：新手指落下时，上一根还没抬起的手指对应的按键立即生效
-            for st in touchStates.values where !st.consumed && !st.sliding {
+            // 快速连打：新手指落下时，上一根还没抬起的普通点击立即生效；已在上滑预览的直接上屏副符号；
+            // 横滑移光标与已打开的长按气泡不受影响
+            for st in touchStates.values where !st.consumed && !st.sliding && st.popup == nil {
                 st.longPressTimer?.invalidate()
                 st.consumed = true
                 st.cell?.pressed = false
-                if let c = st.cell { fire(c) }
+                if let text = st.swipeText {
+                    hidePreview(st)
+                    onDirectText?(text)
+                } else if let c = st.cell {
+                    fire(c)
+                }
             }
             let loc = t.location(in: self)
             let c = cell(at: loc)
@@ -618,14 +649,11 @@ final class KeyboardView: UIView {
         for t in touches {
             guard let st = touchStates[ObjectIdentifier(t)] else { continue }
             let loc = t.location(in: self)
-            if st.consumed && !st.sliding { continue }
-            if !st.sliding, let c = st.cell, c.spec.slidesCursor, abs(loc.x - st.start.x) > 16, canSlideCursor() {
-                // C3 体验：字母键 / 空格键左右滑动平滑移动光标
-                st.sliding = true
-                st.longPressTimer?.invalidate()
-                st.lastSlideX = loc.x
-                c.pressed = false
+            if st.popup != nil {
+                updatePopup(st, at: loc)
+                continue
             }
+            if st.consumed && !st.sliding { continue }
             if st.sliding {
                 let step: CGFloat = 9
                 let delta = Int((loc.x - st.lastSlideX) / step)
@@ -636,11 +664,47 @@ final class KeyboardView: UIView {
                 }
                 continue
             }
+            let dx = loc.x - st.start.x
+            let dy = loc.y - st.start.y
+            // 上滑出副符号：以按下的键为准；回到原键附近退出，松手按普通点击
+            if st.swipeText != nil {
+                if dy > Self.swipeUpExit {
+                    hidePreview(st)
+                    st.swipeText = nil
+                    st.pressAnchor = loc
+                } else {
+                    continue
+                }
+            } else if let o = st.origin, let text = swipeUpText(o),
+                      dy <= -Self.swipeUpTravel, abs(dy) > abs(dx) * Self.dominance {
+                st.longPressTimer?.invalidate()
+                if st.cell !== o {
+                    st.cell?.pressed = false
+                    st.cell = o
+                    o.pressed = true
+                }
+                st.swipeText = text
+                showPreview(st, text: text, over: o)
+                continue
+            }
+            // C3 体验：字母键 / 空格键左右滑动平滑移动光标（锁定后不再触发上滑）
+            if let c = st.cell, c.spec.slidesCursor, abs(dx) >= Self.slideTravel,
+               abs(dx) > abs(dy) * Self.dominance, canSlideCursor() {
+                st.sliding = true
+                st.longPressTimer?.invalidate()
+                st.lastSlideX = loc.x
+                c.pressed = false
+                continue
+            }
+            if hypot(loc.x - st.pressAnchor.x, loc.y - st.pressAnchor.y) >= Self.longPressSlop {
+                st.longPressTimer?.invalidate()
+            }
             let c = cell(at: loc)
             if c !== st.cell {
                 st.cell?.pressed = false
                 st.longPressTimer?.invalidate()
                 st.cell = c
+                st.pressAnchor = loc
                 c?.pressed = true
                 if c != nil { scheduleLongPress(st) }
             }
@@ -660,6 +724,17 @@ final class KeyboardView: UIView {
             guard let st = touchStates.removeValue(forKey: ObjectIdentifier(t)) else { continue }
             st.longPressTimer?.invalidate()
             st.cell?.pressed = false
+            if let popup = st.popup {
+                let picked = popup.selectedIndex.map { popup.items[$0] }
+                hidePopup(st)
+                if fireKeys, let picked { commitPopupPick(picked, from: st.popupCell) }
+                continue
+            }
+            if let text = st.swipeText {
+                hidePreview(st)
+                if fireKeys && !st.consumed { onDirectText?(text) }
+                continue
+            }
             switch st.cell?.spec.action {
             case .backspace?:
                 if !touchStates.values.contains(where: { $0.cell?.spec.action == .backspace }) { stopBackspaceRepeat() }
@@ -674,21 +749,92 @@ final class KeyboardView: UIView {
             st.longPressTimer?.invalidate()
             st.cell?.pressed = false
             st.consumed = true
+            hidePreview(st)
+            hidePopup(st)
+            st.swipeText = nil
         }
         stopBackspaceRepeat()
     }
 
-    private func longPressText(_ c: KeyCell) -> String? {
-        asciiMode ? (c.spec.asciiHint ?? c.spec.hint) : c.spec.hint
+    /// 键帽顶部副符号：上滑上屏；没有长按候选表的键长按也上屏它
+    private func swipeUpText(_ c: KeyCell) -> String? {
+        let text = asciiMode ? (c.spec.asciiHint ?? c.spec.hint) : c.spec.hint
+        return text?.isEmpty == false ? text : nil
+    }
+
+    private func popupTable(_ c: KeyCell) -> (items: [String], defaultIndex: Int)? {
+        guard currentPage == .qwerty else { return nil }
+        return KeyboardLayout.longPressPopup(c.spec.popupID, asciiMode: asciiMode)
     }
 
     private func scheduleLongPress(_ st: TouchState) {
-        guard let c = st.cell, let text = longPressText(c), !text.isEmpty else { return }
-        st.longPressTimer = Timer.scheduledTimer(withTimeInterval: KeyboardTheme.longPress, repeats: false) { [weak self, weak st] _ in
-            guard let self, let st, !st.consumed, !st.sliding else { return }
-            st.consumed = true
+        guard let c = st.cell else { return }
+        let table = popupTable(c)
+        let hint = swipeUpText(c)
+        guard table != nil || hint != nil else { return }
+        st.longPressTimer = Timer.scheduledTimer(withTimeInterval: KeyboardTheme.longPress, repeats: false) { [weak self, weak st, weak c] _ in
+            guard let self, let st, let c, st.isPlainTap, st.cell === c else { return }
             self.haptics.fire(.longPress)
-            self.onDirectText?(text)
+            if let table {
+                self.showPopup(st, table: table, over: c)
+            } else if let hint {
+                st.consumed = true
+                self.onDirectText?(hint)
+            }
+        }
+    }
+
+    // MARK: - 按键气泡
+
+    private var popupHostView: UIView { popupHost ?? self }
+
+    private func showPreview(_ st: TouchState, text: String, over c: KeyCell) {
+        hidePreview(st)
+        let host = popupHostView
+        let v = KeyPopupView(items: [text], selectedIndex: nil, cellWidth: KeyPopupView.previewWidth, fontSize: 24)
+        v.place(in: host, above: c.convert(c.bounds, to: host), anchorIndex: 0)
+        st.preview = v
+    }
+
+    private func hidePreview(_ st: TouchState) {
+        st.preview?.removeFromSuperview()
+        st.preview = nil
+    }
+
+    private func showPopup(_ st: TouchState, table: (items: [String], defaultIndex: Int), over c: KeyCell) {
+        let host = popupHostView
+        let idx = max(0, min(table.defaultIndex, table.items.count - 1))
+        let v = KeyPopupView(items: table.items, selectedIndex: idx)
+        v.place(in: host, above: c.convert(c.bounds, to: host), anchorIndex: idx)
+        st.popup = v
+        st.popupCell = c
+    }
+
+    private func hidePopup(_ st: TouchState) {
+        st.popup?.removeFromSuperview()
+        st.popup = nil
+    }
+
+    /// 长按气泡打开后左右拖选；手指明显下拖出键盘则取消高亮（松手不输入），拖回恢复
+    private func updatePopup(_ st: TouchState, at loc: CGPoint) {
+        guard let popup = st.popup, let c = st.popupCell else { return }
+        let key = c.convert(c.bounds, to: self)
+        let bottomRow = key.maxY >= bounds.height - Self.contentInsets.bottom - 2
+        let cancelled = loc.y > bounds.height + 12
+            || loc.y - key.maxY > 72
+            || (!bottomRow && loc.y > bounds.height - 6)
+        let idx: Int? = cancelled ? nil : popup.index(atX: popup.convert(loc, from: self).x)
+        guard idx != popup.selectedIndex else { return }
+        popup.select(idx)
+        if idx != nil, haptics.level != .off { slideHaptic.selectionChanged() }
+    }
+
+    /// 长按选出的字符（大写 / 小写 / 带声调字母、标点）直接上屏，不经过拼音组合
+    private func commitPopupPick(_ text: String, from c: KeyCell?) {
+        onDirectText?(text)
+        if case .letter? = c?.spec.action, shiftState == .once {
+            shiftState = .off
+            refreshDynamic()
         }
     }
 

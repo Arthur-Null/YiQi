@@ -26,6 +26,8 @@ struct KeySpec {
     var hint: String?
     var asciiHint: String?
     var asciiText: String?
+    /// 长按多候选气泡的表名（字母本身或 "comma"），见 KeyboardLayout.longPressPopup
+    var popupID: String?
     var icon: KeyIcon?
     var width: CGFloat
     var style: KeyStyle = .normal
@@ -54,7 +56,7 @@ enum RowItem {
 enum KeyboardLayout {
     private static func letters(_ pairs: [(String, String)]) -> [RowItem] {
         // 字母键标签随 Shift 在小写 / 大写之间切换（KeyboardView.refresh），这里存小写
-        pairs.map { .key(KeySpec(action: .letter($0.0), label: $0.0, hint: $0.1, width: 10)) }
+        pairs.map { .key(KeySpec(action: .letter($0.0), label: $0.0, hint: $0.1, popupID: $0.0, width: 10)) }
     }
 
     private static func texts(_ list: [String], width: CGFloat) -> [RowItem] {
@@ -85,7 +87,8 @@ enum KeyboardLayout {
             bottom.append(.key(KeySpec(action: .page(.digits), label: "123", width: 19, style: .fn)))
         }
         bottom += [
-            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", hint: "。", asciiHint: ".", asciiText: ",", width: 10)),
+            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", hint: "。", asciiHint: ".", asciiText: ",",
+                         popupID: "comma", width: 10)),
             .key(KeySpec(action: .space, width: 38)),
             .key(KeySpec(action: .toggleAscii, width: 11, style: .fn)),
             returnKey(22),
@@ -188,6 +191,45 @@ enum KeyboardLayout {
         .key(KeySpec(action: .command("sync"), label: "同步", width: 24, style: .fn)),
         .key(KeySpec(action: .command("paste"), label: "粘贴全文", width: 56, style: .accent)),
     ]
+
+    // 长按微信风单行多候选气泡：逐项取自 design/mobile-keyboard.json behaviors.longPressPopup（微信输入法 4.0.2 实测）。
+    // 默认项（defaultIndex）对准被按的键；右半屏键的默认项在右端，贴近原键。
+    private static let letterPopups: [String: (items: [String], defaultIndex: Int)] = [
+        "a": (["A", "a", "ā", "á", "ǎ", "à"], 0),
+        "e": (["E", "e", "ē", "é", "ě", "è"], 0),
+        "i": (["ī", "í", "ǐ", "ì", "I", "i"], 4),
+        "o": (["ō", "ó", "ǒ", "ò", "o", "O"], 5),
+        "u": (["ū", "ú", "ǔ", "ù", "U", "u"], 4),
+        "v": (["V", "v", "ü", "ǖ", "ǘ", "ǚ", "ǜ"], 0),
+        "q": (["Q", "q"], 0),
+        "w": (["W", "w"], 0),
+        "r": (["R", "r"], 0),
+        "t": (["T", "t"], 0),
+        "y": (["y", "Y"], 1),
+        "p": (["p", "P"], 1),
+        "s": (["S", "s"], 0),
+        "d": (["D", "d"], 0),
+        "f": (["F", "f"], 0),
+        "g": (["G", "g"], 0),
+        "h": (["h", "H"], 1),
+        "j": (["j", "J"], 1),
+        "k": (["k", "K"], 1),
+        "l": (["l", "L"], 1),
+        "z": (["Z", "z"], 0),
+        "x": (["X", "x"], 0),
+        "c": (["C", "c"], 0),
+        "b": (["B", "b"], 0),
+        "n": (["N", "n"], 0),
+        "m": (["m", "M"], 1),
+    ]
+    private static let commaZhPopup = (["。", "？", "！", "、", "@", "…"], 0)
+    private static let commaEnPopup = ([".", "?", "!", "@", ";", ":"], 0)
+
+    static func longPressPopup(_ id: String?, asciiMode: Bool) -> (items: [String], defaultIndex: Int)? {
+        guard let id else { return nil }
+        if id == "comma" { return asciiMode ? commaEnPopup : commaZhPopup }
+        return letterPopups[id]
+    }
 
     static let enterLabels: [String: String] = [
         "go": "前往", "done": "完成", "next": "下一步", "pre": "上一步",

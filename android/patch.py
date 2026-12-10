@@ -627,6 +627,283 @@ patch(IBD, "        alwaysUi.updateButtonsStyle(value.option, value.value)\n",
       "        alwaysUi.updateButtonsStyle(value.option, value.value)\n"
       "        candidateUi.schemeButton?.updateStyle(value.option, value.value)\n")
 
+# F9（design/mobile-keyboard.json behaviors.swipeUpHint / longPressPopup，对标微信输入法 4.0.2）：
+# 字母键与底行逗号上滑出键帽顶部副符号（swipe_up），长按弹出单行多选气泡（popup），左右拖选松手上屏。
+# 上滑与长按选出的字符都直接上屏，不进拼音组合；正在拼音组合时先上屏当前候选再插入（与 iOS onDirectText 一致）。
+patch(KB + "Key.kt",
+      "        get() = labelSymbol.ifEmpty { longClick?.getLabel(parent) ?: \"\" }\n",
+      "        get() = labelSymbol.ifEmpty {\n"
+      "            (longClick ?: keyActions[KeyBehavior.SWIPE_UP])?.getLabel(parent)?.qiAsciiPunct(qiIsAsciiMode()) ?: \"\"\n"
+      "        }\n")
+patch(KB + "Key.kt",
+      "fun String.toIconName(): String = replace(ICON_PREFIX, \"cmd_\")\n",
+      "fun String.toIconName(): String = replace(ICON_PREFIX, \"cmd_\")\n\n"
+      "/** 一炁：英文模式下，中文标点副符号显示与上屏都换成半角（同 iOS asciiHint，如逗号键上滑 。→ .） */\n"
+      "fun String.qiAsciiPunct(ascii: Boolean): String = if (!ascii) {\n"
+      "    this\n"
+      "} else {\n"
+      "    when (this) {\n"
+      "        \"。\" -> \".\"\n"
+      "        \"，\" -> \",\"\n"
+      "        \"？\" -> \"?\"\n"
+      "        \"！\" -> \"!\"\n"
+      "        else -> this\n"
+      "    }\n"
+      "}\n\n"
+      "fun qiIsAsciiMode(): Boolean = RimeDaemon.getFirstSessionOrNull()?.run { statusCached }?.isAsciiMode ?: false\n")
+patch(KB + "CommonKeyboardActionListener.kt",
+      "                    action.commit.isNotEmpty() -> {\n"
+      "                        service.commitText(action.commit)\n"
+      "                        false\n"
+      "                    }\n",
+      "                    action.commit.isNotEmpty() -> {\n"
+      "                        // 一炁：上滑副符号 / 长按气泡选字直接上屏；拼音组合中先上屏当前候选再插入\n"
+      "                        val qiStatus = rime.run { statusCached }\n"
+      "                        val qiText = action.commit.qiAsciiPunct(qiStatus.isAsciiMode)\n"
+      "                        if (qiStatus.isComposing) {\n"
+      "                            service.postRimeJob { commitComposition() }\n"
+      "                            service.postRimeJob { service.commitText(qiText) }\n"
+      "                        } else {\n"
+      "                            service.commitText(qiText)\n"
+      "                        }\n"
+      "                        false\n"
+      "                    }\n")
+# 手势判定：上滑 18dp 且纵向占优 1.25 倍进入上滑态，回到 -8dp 以内退出；横滑 16dp 且横向占优才移光标，
+# 锁定移光标后不再判上滑；长按须在 12dp 内按住不动
+patch(KB + "GestureFrame.kt",
+      "                    if (!slideActivated) {\n"
+      "                        if (abs(dx) >= swipeTravel) {\n",
+      "                    if (!slideActivated) {\n"
+      "                        if (abs(dx) >= qiDp(16f) && abs(dx) > abs(dy) * 1.25f && lastSwipeBehavior != KeyBehavior.SWIPE_UP) {\n")
+patch(KB + "GestureFrame.kt",
+      "                if (!isLongPressed) {\n"
+      "                    val behavior = detectSwipe(dx, dy)\n"
+      "                    if (behavior != lastSwipeBehavior) {\n"
+      "                        lastSwipeBehavior = behavior\n"
+      "                        if (behavior != KeyBehavior.CLICK) {\n"
+      "                            onSwipe?.invoke(behavior)\n"
+      "                        }\n"
+      "                    }\n"
+      "                }\n",
+      "                if (!isLongPressed && !isRepeatable && abs(dx) + abs(dy) > 0f &&\n"
+      "                    dx * dx + dy * dy >= qiDp(12f) * qiDp(12f)\n"
+      "                ) {\n"
+      "                    longPressJob?.cancel()\n"
+      "                }\n\n"
+      "                if (!isLongPressed && !slideActivated) {\n"
+      "                    val behavior = detectSwipe(dx, dy)\n"
+      "                    if (behavior != lastSwipeBehavior) {\n"
+      "                        lastSwipeBehavior = behavior\n"
+      "                        // 回到原键附近退出上滑时也通知，收起副符号预览\n"
+      "                        onSwipe?.invoke(behavior)\n"
+      "                    }\n"
+      "                }\n")
+patch(KB + "GestureFrame.kt",
+      "        val distance = if (absDx > absDy) absDx else absDy\n",
+      "        val qiUp = if (lastSwipeBehavior == KeyBehavior.SWIPE_UP) {\n"
+      "            dy <= -qiDp(8f)\n"
+      "        } else {\n"
+      "            dy <= -qiDp(18f) && absDy > absDx * 1.25f\n"
+      "        }\n"
+      "        if (qiUp) {\n"
+      "            swipeTriggered = true\n"
+      "            return KeyBehavior.SWIPE_UP\n"
+      "        }\n\n"
+      "        val distance = if (absDx > absDy) absDx else absDy\n")
+patch(KB + "GestureFrame.kt",
+      "            if (dy > 0) KeyBehavior.SWIPE_DOWN else KeyBehavior.SWIPE_UP\n",
+      "            if (dy > 0) {\n"
+      "                KeyBehavior.SWIPE_DOWN\n"
+      "            } else {\n"
+      "                swipeTriggered = false\n"
+      "                KeyBehavior.CLICK\n"
+      "            }\n")
+patch(KB + "GestureFrame.kt",
+      "    private fun cancelJobs() {\n",
+      "    private fun qiDp(v: Float): Float = v * resources.displayMetrics.density\n\n"
+      "    private fun cancelJobs() {\n")
+patch(KB + "KeyView.kt",
+      "        onSwipe = { direction ->\n"
+      "            setPressedState(true)\n"
+      "            showPopupPreview(direction)\n"
+      "        }\n",
+      "        onSwipe = { direction ->\n"
+      "            setPressedState(true)\n"
+      "            if (direction == KeyBehavior.CLICK && !keyboardView.popupOnKeyPress) {\n"
+      "                dismissPopupPreview()\n"
+      "            } else {\n"
+      "                showPopupPreview(direction)\n"
+      "            }\n"
+      "        }\n")
+patch(KB + "KeyView.kt",
+      "    private fun showPopupPreview(behavior: KeyBehavior = KeyBehavior.CLICK) {\n"
+      "        if (!keyboardView.popupOnKeyPress) return\n"
+      "        key.getPreviewText(behavior).takeIf { it.isNotEmpty() }?.let { previewText ->\n",
+      "    private fun showPopupPreview(behavior: KeyBehavior = KeyBehavior.CLICK) {\n"
+      "        // 上滑出副符号总显示单字预览；普通按下的预览仍由「按键时弹出提示」开关决定\n"
+      "        if (behavior == KeyBehavior.CLICK) {\n"
+      "            if (!keyboardView.popupOnKeyPress) return\n"
+      "        } else if (!key.hasAction(behavior)) {\n"
+      "            return\n"
+      "        }\n"
+      "        key.getPreviewText(behavior).qiAsciiPunct(qiIsAsciiMode()).takeIf { it.isNotEmpty() }?.let { previewText ->\n")
+patch(KB + "KeyView.kt",
+      "                    triggerAction.outAction?.let { action ->\n"
+      "                        keyboardActionListener.onAction(theme.resolveAction(action))\n"
+      "                        dismissPopupPreview()\n"
+      "                    }\n",
+      "                    triggerAction.outAction?.let { action ->\n"
+      "                        keyboardActionListener.onAction(\n"
+      "                            theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = action)),\n"
+      "                        )\n"
+      "                    }\n"
+      "                    // 下拖取消时没有选中项，气泡同样收起\n"
+      "                    dismissPopupPreview()\n")
+patch(KB + "KeyView.kt",
+      "    private fun showPopupKeyboard() {\n"
+      "        val popupKeys = key.popup\n",
+      "    private fun showPopupKeyboard() {\n"
+      "        // 一炁：popup 用 '|' 分隔中文 / 英文两组候选（逗号键：。？！、@… / .?!@;:），按当前中英模式取一组\n"
+      "        val popupKeys = key.popup.let { all ->\n"
+      "            val bar = all.indexOf(\"|\")\n"
+      "            when {\n"
+      "                bar < 0 -> all\n"
+      "                qiIsAsciiMode() -> all.subList(bar + 1, all.size)\n"
+      "                else -> all.subList(0, bar)\n"
+      "            }\n"
+      "        }\n")
+# 长按气泡拖选的命中坐标：手势 x 相对 KeyView 左缘，而气泡定位用的 bounds 从可见键左缘（KeyView 左缘 + extraWidthLeft，
+# 即并入行首空白 / 屏幕边缘的扩展热区）算起；不减去这段，a、q 等带扩展热区的键整体命中会错开（QA F9-ANDROID-01）
+patch(KB + "KeyView.kt",
+      "                popup.listener.onPopupAction(PopupAction.ChangeFocusAction(id, x, y))\n",
+      "                popup.listener.onPopupAction(PopupAction.ChangeFocusAction(id, x - key.extraWidthLeft, y))\n")
+# 起拖锚点取真实按下点：气泡一弹出就用按下点同步一次焦点（PopupKeyboardUi 以首次焦点坐标为锚点），
+# 这样按下点 ±8dp 内微抖保持默认项，长按后第一帧就快拖到远处的候选也能立即命中
+patch(KB + "GestureFrame.kt",
+      "    private fun qiDp(v: Float): Float = v * resources.displayMetrics.density\n",
+      "    private fun qiDp(v: Float): Float = v * resources.displayMetrics.density\n\n"
+      "    protected val qiDownX: Float get() = startX\n"
+      "    protected val qiDownY: Float get() = startY\n")
+patch(KB + "KeyView.kt",
+      "            if (key.popup.isNotEmpty()) {\n"
+      "                dismissPopupPreview()\n"
+      "                showPopupKeyboard()\n",
+      "            if (key.popup.isNotEmpty()) {\n"
+      "                dismissPopupPreview()\n"
+      "                showPopupKeyboard()\n"
+      "                popup.listener.onPopupAction(PopupAction.ChangeFocusAction(id, qiDownX - key.extraWidthLeft, qiDownY))\n")
+POP = "app/src/main/java/com/osfans/trime/ime/popup/"
+# 长按气泡不再先垫一个空白预览块；顶行键的预览不超出键盘顶部
+patch(POP + "PopupDelegate.kt",
+      "        showingEntryUi[viewId]?.setText(\"\") ?: showPopup(viewId, \"\", bounds)\n",
+      "        showingEntryUi.remove(viewId)?.let {\n"
+      "            dismissJobs.remove(viewId)?.cancel()\n"
+      "            root.removeView(it.root)\n"
+      "            freeEntryUi.add(it)\n"
+      "        }\n")
+patch(POP + "PopupDelegate.kt",
+      "                    topMargin = bounds.bottom - popupHeight - popupBottomMargin\n",
+      "                    topMargin = maxOf(rootBounds.top, bounds.bottom - popupHeight - popupBottomMargin) - rootBounds.top\n")
+patch(POP + "PopupDelegate.kt",
+      "                    leftMargin = (bounds.left + bounds.right - popupWidth) / 2\n",
+      "                    leftMargin = (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left\n")
+# 默认项用 '^' 前缀标记（取自 mobile-keyboard.json defaultIndex）
+patch(POP + "PopupDelegate.kt",
+      "    private fun reallyShowKeyboard(viewId: Int, keys: List<String>, bounds: Rect) {\n"
+      "        val labels = keys\n",
+      "    private fun reallyShowKeyboard(viewId: Int, marked: List<String>, bounds: Rect) {\n"
+      "        val qiDefault = marked.indexOfFirst { it.length > 1 && it.startsWith(\"^\") }.coerceAtLeast(0)\n"
+      "        val keys = marked.map { if (it.length > 1 && it.startsWith(\"^\")) it.substring(1) else it }\n"
+      "        val labels = keys\n")
+patch(POP + "PopupDelegate.kt",
+      "            keys,\n"
+      "            labels,\n"
+      "        )\n"
+      "        showPopupContainer(viewId, keyboardUi)\n",
+      "            keys,\n"
+      "            labels,\n"
+      "            qiDefault,\n"
+      "        )\n"
+      "        showPopupContainer(viewId, keyboardUi)\n")
+# 单行微信风气泡：候选按配置顺序排成一行，默认项对准被按的键，左右夹在键盘宽度内、顶部不超出键盘；
+# 外框圆角 10dp，选中项品牌绿圆角块白字；手指明显下拖取消高亮（松手不输入），拖回恢复
+patch(POP + "PopupKeyboardUi.kt",
+      "    private val labels: List<String>,\n"
+      ") : PopupContainerUi(",
+      "    private val labels: List<String>,\n"
+      "    private val qiDefault: Int = 0,\n"
+      ") : PopupContainerUi(")
+patch(POP + "PopupKeyboardUi.kt",
+      "        rowCount = ceil(keyCount / 5).toInt()\n"
+      "        columnCount = (keyCount / rowCount).roundToInt()\n\n"
+      "        focusRow = 0\n"
+      "        focusColumn = calcInitialFocusedColumn(columnCount, keyWidth, outerBounds, triggerBounds)\n",
+      "        rowCount = 1\n"
+      "        columnCount = keyCount.toInt()\n\n"
+      "        focusRow = 0\n"
+      "        focusColumn = qiDefault.coerceIn(0, columnCount - 1)\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "    override val offsetX = ((triggerBounds.width() - keyWidth) / 2) - (keyWidth * focusColumn)\n"
+      "    override val offsetY = (triggerBounds.height() - popupHeight) - (keyHeight * (rowCount - 1))\n\n"
+      "    private val columnOrder = createColumnOrder(columnCount, focusColumn)\n",
+      "    override val offsetX = (((triggerBounds.width() - keyWidth) / 2) - (keyWidth * focusColumn)).let { ox ->\n"
+      "        val w = keyWidth * columnCount\n"
+      "        val left = (triggerBounds.left + ox).coerceIn(outerBounds.left, maxOf(outerBounds.left, outerBounds.right - w))\n"
+      "        left - triggerBounds.left\n"
+      "    }\n"
+      "    override val offsetY = maxOf(outerBounds.top - triggerBounds.top, triggerBounds.height() - popupHeight)\n\n"
+      "    private val qiKeyBottom = triggerBounds.height() - offsetY\n"
+      "    private val qiBottomRow = triggerBounds.bottom >= outerBounds.bottom - ctx.dp(16)\n"
+      "    private val qiAbsTop = triggerBounds.top + offsetY\n"
+      "    private var qiStartX: Float? = null\n"
+      "    private var qiMoved = false\n\n"
+      "    private val columnOrder = IntArray(columnCount) { it }\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "    private val inactiveBackground = GradientDrawable().apply {\n"
+      "        cornerRadius = radius\n",
+      "    private val inactiveBackground = GradientDrawable().apply {\n"
+      "        cornerRadius = ctx.dp(10f)\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "    private val focusBackground = GradientDrawable().apply {\n"
+      "        cornerRadius = radius\n"
+      "        setColor(scope.colors.hilitedPopupBackColor)\n"
+      "    }\n",
+      "    private val focusBackground = GradientDrawable().apply {\n"
+      "        cornerRadius = ctx.dp(7f)\n"
+      "        setColor(scope.colors.hilitedPopupBackColor)\n"
+      "    }\n"
+      "    private val qiFocusDrawable = android.graphics.drawable.InsetDrawable(focusBackground, ctx.dp(3))\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "            root.background = focusBackground\n",
+      "            root.background = qiFocusDrawable\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "    override fun onChangeFocus(x: Float, y: Float): Boolean {\n",
+      "    override fun onChangeFocus(x: Float, y: Float): Boolean {\n"
+      "        val absY = qiAbsTop + y\n"
+      "        val cancelled = y - qiKeyBottom > ctx.dp(72) ||\n"
+      "            absY > outerBounds.bottom + ctx.dp(12) ||\n"
+      "            (!qiBottomRow && absY > outerBounds.bottom - ctx.dp(6))\n"
+      "        // 气泡被夹回屏内时默认项不一定正对手指：横向移动不足 8dp 前保持默认项，之后按手指所在可见格命中\n"
+      "        val startX = qiStartX ?: x.also { qiStartX = it }\n"
+      "        if (!qiMoved && kotlin.math.abs(x - startX) >= ctx.dp(8)) qiMoved = true\n"
+      "        val target = when {\n"
+      "            cancelled -> -1\n"
+      "            !qiMoved -> focusColumn\n"
+      "            else -> limitIndex(floor(x / keyWidth).toInt(), columnCount)\n"
+      "        }\n"
+      "        if (target != focusedIndex) {\n"
+      "            markInactive(focusedIndex)\n"
+      "            if (target >= 0) {\n"
+      "                markFocus(target)\n"
+      "                com.osfans.trime.ime.keyboard.InputFeedbackManager.keyPressVibrate(root)\n"
+      "            }\n"
+      "            focusedIndex = target\n"
+      "        }\n"
+      "        return false\n"
+      "    }\n\n"
+      "    @Suppress(\"unused\")\n"
+      "    private fun upstreamOnChangeFocus(x: Float, y: Float): Boolean {\n")
+
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
     "app/src/main/res/values-zh-rCN/strings.xml": [

@@ -32,7 +32,13 @@ style:
   key_press_offset_y: 0
   keyboard_height: 216
   keyboard_height_land: 192
-  popup_text_size: 26
+  # 微信风按键气泡（design/mobile-keyboard.json behaviors.swipeUpHint / longPressPopup）：
+  # 上滑副符号单字预览与长按单行多选气泡，每格 36dp、高 44dp，底边停在按键上沿上方
+  popup_text_size: 22
+  popup_width: 36
+  popup_height: 44
+  popup_key_height: 44
+  popup_bottom_margin: 52
   reset_ascii_mode_on_focus_change: false
   enter_label_mode: 3
   enter_labels:
@@ -106,6 +112,10 @@ preset_color_schemes:
     fn_text: 0x1F1F1F
     accent_back: 0x2FB36D
     accent_text: 0xFFFFFF
+    popup_back_color: 0xFFFFFF
+    popup_text_color: 0x1F1F1F
+    hilited_popup_back_color: 0x2FB36D
+    hilited_popup_text_color: 0xFFFFFF
     preview_back_color: 0xFFFFFF
     preview_text_color: 0x1F1F1F
     shadow_color: 0x00000000
@@ -149,6 +159,10 @@ preset_color_schemes:
     fn_text: 0xF5F5F7
     accent_back: 0x2BAA66
     accent_text: 0xFFFFFF
+    popup_back_color: 0x2E2E30
+    popup_text_color: 0xF5F5F7
+    hilited_popup_back_color: 0x2BAA66
+    hilited_popup_text_color: 0xFFFFFF
     preview_back_color: 0x4A4A4D
     preview_text_color: 0xF5F5F7
     shadow_color: 0x00000000
