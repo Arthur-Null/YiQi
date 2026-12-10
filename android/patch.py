@@ -49,12 +49,72 @@ patch("app/src/main/java/com/osfans/trime/ui/setup/SetupPage.kt",
 # C3, C5: 剪贴板同步接入
 patch("app/src/main/java/com/osfans/trime/TrimeApplication.kt",
       "            ClipboardHelper.init(ctx)\n",
-      "            ClipboardHelper.init(ctx)\n            com.osfans.trime.qi.QiSync.init(ctx)\n")
+      "            ClipboardHelper.init(ctx)\n"
+      "            com.osfans.trime.qi.QiSync.onRemoteClip = { ClipboardHelper.onRemoteClip(it) }\n"
+      "            com.osfans.trime.qi.QiSync.init(ctx)\n")
+# 远端写入系统剪贴板后紧接着的 onPrimaryClipChanged 是回声：不回传给 QiSync，也不重复入库
 patch("app/src/main/java/com/osfans/trime/data/db/ClipboardHelper.kt",
       "                if (bean.text.isNullOrBlank()) return@withLock\n",
       "                if (bean.text.isNullOrBlank()) return@withLock\n"
+      "                if (bean.text == qiRemoteEcho) {\n"
+      "                    qiRemoteEcho = null\n"
+      "                    return@withLock\n"
+      "                }\n"
       "                com.osfans.trime.qi.QiSync.onLocalCopy(bean.text)\n")
+# C3: 远端剪贴板到达：写系统剪贴板供常规粘贴，同时直接写入剪贴板历史并刷新候选栏气泡。
+# Android 10+ 键盘不在前台时读不到 primaryClip，不能指望 onPrimaryClipChanged 入库。
+patch("app/src/main/java/com/osfans/trime/data/db/ClipboardHelper.kt",
+      "    private suspend fun removeOutdated() {\n",
+      "    @Volatile\n"
+      "    private var qiRemoteEcho: String? = null\n\n"
+      "    fun onRemoteClip(text: String) {\n"
+      "        if (text.isBlank()) return\n"
+      "        qiRemoteEcho = text\n"
+      "        launch(Dispatchers.Main) {\n"
+      "            try {\n"
+      "                clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText(\"Qi\", text))\n"
+      "            } catch (exception: Exception) {\n"
+      "                Timber.w(\"Failed to set primary clip: $exception\")\n"
+      "            }\n"
+      "        }\n"
+      "        launch {\n"
+      "            mutex.withLock {\n"
+      "                val bean = DatabaseBean(text = text)\n"
+      "                if (text.matchesAny(outputRules) || text.removeRegexSet(compareRules).isEmpty()) {\n"
+      "                    updateLastBean(bean)\n"
+      "                    return@withLock\n"
+      "                }\n"
+      "                try {\n"
+      "                    clbDao.find(text)?.let {\n"
+      "                        updateLastBean(it.copy(time = bean.time))\n"
+      "                        clbDao.updateTime(it.id, bean.time)\n"
+      "                        return@withLock\n"
+      "                    }\n"
+      "                    val insertedBean =\n"
+      "                        clbDb.withTransaction {\n"
+      "                            val rowId = clbDao.insert(bean)\n"
+      "                            removeOutdated()\n"
+      "                            clbDao.get(rowId) ?: bean\n"
+      "                        }\n"
+      "                    updateLastBean(insertedBean)\n"
+      "                    updateItemCount()\n"
+      "                } catch (exception: Exception) {\n"
+      "                    Timber.w(\"Failed to store remote clip: $exception\")\n"
+      "                    updateLastBean(bean)\n"
+      "                }\n"
+      "            }\n"
+      "        }\n"
+      "    }\n\n"
+      "    private suspend fun removeOutdated() {\n")
 # C3: 手机端候选栏显示同步来的内容：键盘刚出现时也显示近期内容，并留足从电脑转到手机的时间
+patch("app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt",
+      "    private var isClipboardFresh: Boolean = false\n",
+      "    private var isClipboardFresh: Boolean = false\n"
+      "    private var qiShownClipTime = 0L\n")
+patch("app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt",
+      "                alwaysUi.clipboardUi.text.text = it.text.take(42)\n",
+      "                alwaysUi.clipboardUi.text.text = it.text.take(42)\n"
+      "                qiShownClipTime = it.time\n")
 patch("app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt",
       "            ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)\n",
       "            ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)\n"
@@ -66,7 +126,17 @@ patch("app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt",
 patch("app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt",
       "    override fun onStartInput(info: EditorInfo) {\n",
       "    override fun onStartInput(info: EditorInfo) {\n"
-      "        com.osfans.trime.qi.QiSync.reconnectNow()\n"
+      "        com.osfans.trime.qi.QiSync.onKeyboardShow()\n"
+      # 键盘获得焦点时可读 primaryClip：补读后台期间本机复制的文本并立即推送（时间戳去重，无新复制即 no-op）
+      "        if (prefs.clipboard.clipboardListening.getValue()) ClipboardHelper.onPrimaryClipChanged()\n"
+      # 后台期间收到的远端剪贴板：键盘弹起即出气泡（已显示过 / 已点掉的不重复弹）
+      "        ClipboardHelper.lastBean?.let {\n"
+      "            if (it.time != qiShownClipTime &&\n"
+      "                System.currentTimeMillis() - it.time < clipboardSuggestionTimeout * 1000L\n"
+      "            ) {\n"
+      "                onClipboardUpdateListener.onUpdate(it)\n"
+      "            }\n"
+      "        }\n"
       "        val want = com.osfans.trime.qi.QiSyncActivity.currentScheme()\n"
       "        rime.launchOnReady { api ->\n"
       "            if (api.statusCached.schemaId != want) api.selectSchema(want)\n"
@@ -251,10 +321,11 @@ patch("app/src/main/java/com/osfans/trime/data/prefs/AppPrefs.kt",
       "            LONG_PRESS_TIMEOUT,\n            300,\n",
       "            LONG_PRESS_TIMEOUT,\n            420,\n")
 
-# C4: 经公网服务器中转需要联网；在线更新需要安装新版的权限
+# C4: 经公网服务器中转需要联网（切网后立即重连需监听网络状态）；在线更新需要安装新版的权限
 patch("app/src/main/AndroidManifest.xml",
       "    <application\n",
       '    <uses-permission android:name="android.permission.INTERNET" />\n'
+      '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n'
       '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application\n')
 
 # C2, C3: 设置入口

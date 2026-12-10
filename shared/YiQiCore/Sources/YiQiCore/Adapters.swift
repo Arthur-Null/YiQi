@@ -4,7 +4,14 @@ import Foundation
 public protocol QiClipboardAdapter: AnyObject {
     var changeCount: Int { get }
     func readText() -> String?
+    func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void)
     func writeText(_ text: String)
+}
+
+public extension QiClipboardAdapter {
+    func readTextAsync(_ completion: @escaping @Sendable (String?) -> Void) {
+        completion(readText())
+    }
 }
 
 public struct QiCachedText: Equatable, Sendable {
@@ -20,6 +27,14 @@ public protocol QiSyncStorage: AnyObject {
     var directory: URL { get }
     var deviceID: String { get }
     var latestClip: QiCachedText? { get set }
+    var lastChangeCount: Int? { get set }
+}
+
+public extension QiSyncStorage {
+    var lastChangeCount: Int? {
+        get { nil }
+        set { }
+    }
 }
 
 public protocol QiRimeSyncTrigger {

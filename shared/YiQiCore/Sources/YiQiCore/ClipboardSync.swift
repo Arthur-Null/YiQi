@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 // State, timers and callbacks are confined to the main queue by both adapters.
 open class QiClipboardSync: NSObject, @unchecked Sendable {
@@ -10,15 +11,24 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
 
     private var key: QiKey?
     private var session: URLSession!
-    private var task: URLSessionWebSocketTask?
+    private var task: QiSocket?
     private var retry: TimeInterval = 1
     private var generation = 0
+    private var connectionWanted = false
     private let deviceID: String
     private var lastText: String?
     private var lastTS: Int64 = 0
     private var lastPasteboardChangeCount: Int = -1
+    private var inFlightChangeCount: Int?
+    private var pasteboardReadEpoch = 0
     private var pending: QiClip?
     private var pingTimer: Timer?
+    private var pingWatchdog: DispatchWorkItem?
+    private let pathMonitor = NWPathMonitor()
+    private var lastPath: String?
+    // Internal transport seam lets regression tests drive stale pongs and failed sends.
+    var makeSocket: ((URLRequest) -> QiSocket)?
+    var probeTimeout: TimeInterval = 2
     public private(set) var inviteCode: String?
     // C9: 用户词库同步；为空表示不同步词库
     public var dict: QiDictSync?
@@ -28,11 +38,13 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     private let socketDelegate = QiSocketDelegate()
 
     public init(clipboard: QiClipboardAdapter, storage: QiSyncStorage,
-                initialChangeCount: Int = -1, pingInterval: TimeInterval = 25) {
+                initialChangeCount: Int = -1, pingInterval: TimeInterval = 15) {
         self.clipboard = clipboard
         self.storage = storage
         deviceID = storage.deviceID
-        lastPasteboardChangeCount = initialChangeCount
+        lastPasteboardChangeCount = storage.lastChangeCount
+            ?? (initialChangeCount >= 0 ? initialChangeCount : clipboard.changeCount)
+        if storage.lastChangeCount == nil { storage.lastChangeCount = lastPasteboardChangeCount }
         if let cached = storage.latestClip {
             lastText = cached.text
             lastTS = cached.ts
@@ -41,13 +53,30 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         socketDelegate.owner = self
         session = URLSession(configuration: .default, delegate: socketDelegate, delegateQueue: .main)
         pingTimer = Timer.scheduledTimer(withTimeInterval: pingInterval, repeats: true) { [weak self] _ in
-            self?.task?.sendPing { err in
-                if err != nil { DispatchQueue.main.async { self?.drop() } }
+            guard let self, self.status == .connected else { return }
+            self.ensureConnected()
+        }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let types: [NWInterface.InterfaceType] = [.wifi, .cellular, .wiredEthernet, .loopback, .other]
+            let signature = "\(path.status):\(types.filter { path.usesInterfaceType($0) })"
+            let available = path.status == .satisfied
+            DispatchQueue.main.async {
+                self?.networkPathChanged(signature, available: available)
             }
         }
+        pathMonitor.start(queue: DispatchQueue(label: "im.yiqi.sync.network"))
+    }
+
+    func networkPathChanged(_ signature: String, available: Bool) {
+        let previous = lastPath
+        lastPath = signature
+        guard previous != nil, previous != signature, available, key != nil, connectionWanted else { return }
+        ensureConnected()
     }
 
     deinit {
+        pathMonitor.cancel()
+        pingWatchdog?.cancel()
         pingTimer?.invalidate()
         task?.cancel(with: .goingAway, reason: nil)
         session?.invalidateAndCancel()
@@ -55,7 +84,12 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     }
 
     public func configure(_ key: QiKey?) {
+        if self.key?.raw == key?.raw, self.key?.server == key?.server, status == .connected {
+            ensureConnected()
+            return
+        }
         if self.key?.raw != key?.raw || self.key?.server != key?.server {
+            pasteboardReadEpoch += 1
             pending = nil
             inviteCode = nil
         }
@@ -63,15 +97,49 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         reconnectNow()
     }
 
+    public func reloadCachedState() {
+        guard let cached = storage.latestClip, cached.ts > lastTS else { return }
+        lastText = cached.text
+        lastTS = cached.ts
+    }
+
+    public func ensureConnected() {
+        guard key != nil else { return }
+        connectionWanted = true
+        guard status == .connected, let t = task else { reconnectNow(); return }
+        // Repeated keyboard-show calls share one deadline rather than postponing it.
+        guard pingWatchdog == nil else { return }
+        let gen = generation
+        let watchdog = DispatchWorkItem { [weak self, weak t] in
+            guard let self, let t, gen == self.generation, self.task === t else { return }
+            self.drop(immediateRetry: true)
+        }
+        pingWatchdog = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + probeTimeout, execute: watchdog)
+        t.sendPing { [weak self, weak t] error in
+            DispatchQueue.main.async {
+                guard let self, let t, gen == self.generation, self.task === t else { return }
+                self.pingWatchdog?.cancel()
+                self.pingWatchdog = nil
+                if error != nil { self.drop(immediateRetry: true) }
+            }
+        }
+    }
+
     public func reconnectNow() {
+        connectionWanted = key != nil
         retry = 1
         connect()
     }
 
     public func disconnect() {
+        pasteboardReadEpoch += 1
+        connectionWanted = false
         status = key == nil ? .unpaired : .offline
         dict?.disconnected()
         generation += 1
+        pingWatchdog?.cancel()
+        pingWatchdog = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
     }
@@ -79,20 +147,25 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     private func connect() {
         dict?.disconnected()
         generation += 1
+        pingWatchdog?.cancel()
+        pingWatchdog = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         guard let key else { status = .unpaired; return }
         status = .connecting
         var req = URLRequest(url: key.server)
         req.setValue("Bearer \(key.authToken)", forHTTPHeaderField: "Authorization")
-        let t = session.webSocketTask(with: req)
+        let t = makeSocket?(req) ?? session.webSocketTask(with: req)
         t.maximumMessageSize = QiProtocolLimits.maxFrame
         task = t
         t.resume()
         receive(t, generation)
     }
 
-    private func drop() {
+    private func drop(immediateRetry: Bool = false) {
+        pingWatchdog?.cancel()
+        pingWatchdog = nil
+        generation += 1
         dict?.disconnected()
         guard key != nil else { return }
         if (task?.response as? HTTPURLResponse)?.statusCode == 401 {
@@ -105,6 +178,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         status = .offline
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
+        if immediateRetry { retry = 1; connect(); return }
         let gen = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + retry) { [weak self] in
             guard let self, self.generation == gen else { return }
@@ -113,7 +187,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         retry = min(retry * 2, 30)
     }
 
-    fileprivate func didOpen(_ webSocketTask: URLSessionWebSocketTask) {
+    func didOpen(_ webSocketTask: QiSocket) {
         guard webSocketTask === task else { return }
         status = .connected
         retry = 1
@@ -125,7 +199,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         if t === task { drop() }
     }
 
-    private func receive(_ t: URLSessionWebSocketTask, _ gen: Int) {
+    private func receive(_ t: QiSocket, _ gen: Int) {
         t.receive { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
@@ -159,24 +233,58 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         guard clip.from != deviceID, clip.ts > lastTS else { return }
         lastTS = clip.ts
         lastText = clip.text
+        if let pending, pending.ts <= clip.ts { self.pending = nil }
         storage.latestClip = QiCachedText(text: clip.text, ts: clip.ts, fromRemote: true)
         clipboard.writeText(clip.text)
         lastPasteboardChangeCount = clipboard.changeCount
+        storage.lastChangeCount = lastPasteboardChangeCount
         onIncomingClip?(clip)
     }
 
     // C3: 键盘或主程序打开时检查 iOS 剪贴板是否有新复制的文本并推送到同组其他设备。
     public func syncLocalPasteboardIfNeeded() {
-        guard key != nil, clipboard.changeCount != lastPasteboardChangeCount else { return }
-        lastPasteboardChangeCount = clipboard.changeCount
-        guard let text = clipboard.readText(), !text.isEmpty else { return }
-        onLocalCopy(text)
+        // Check before querying the adapter: a Handoff read can remain blocked for seconds.
+        guard inFlightChangeCount == nil else { return }
+        let count = clipboard.changeCount
+        guard let key, count != lastPasteboardChangeCount else { return }
+        reloadCachedState()
+        if storage.lastChangeCount == count {
+            lastPasteboardChangeCount = count
+            return
+        }
+        inFlightChangeCount = count
+        let epoch = pasteboardReadEpoch, timestamp = lastTS
+        let rawKey = key.raw, server = key.server
+        clipboard.readTextAsync { [weak self] text in
+            let finish: @Sendable () -> Void = { [weak self] in
+                guard let self, self.inFlightChangeCount == count else { return }
+                self.inFlightChangeCount = nil
+                guard self.pasteboardReadEpoch == epoch,
+                      self.key?.raw == rawKey, self.key?.server == server else { return }
+                self.reloadCachedState()
+                guard self.lastTS == timestamp, self.clipboard.changeCount == count,
+                      self.lastPasteboardChangeCount != count,
+                      self.storage.lastChangeCount != count else { return }
+                self.lastPasteboardChangeCount = count
+                self.storage.lastChangeCount = count
+                // A nil/denied read is consumed too; do not prompt again until another copy.
+                if let text { self.publishLocalCopy(text, allowRepeat: true) }
+            }
+            if Thread.isMainThread { finish() }
+            else { DispatchQueue.main.async(execute: finish) }
+        }
     }
 
     public func onLocalCopy(_ text: String) {
-        guard key != nil, !text.isEmpty, text.utf8.count <= QiProtocolLimits.maxText, text != lastText else { return }
+        reloadCachedState()
+        publishLocalCopy(text, allowRepeat: false)
+    }
+
+    private func publishLocalCopy(_ text: String, allowRepeat: Bool) {
+        guard key != nil, !text.isEmpty, text.utf8.count <= QiProtocolLimits.maxText,
+              allowRepeat || text != lastText else { return }
         lastText = text
-        lastTS = Int64(Date().timeIntervalSince1970 * 1000)
+        lastTS = max(Int64(Date().timeIntervalSince1970 * 1000), lastTS + 1)
         storage.latestClip = QiCachedText(text: text, ts: lastTS, fromRemote: false)
         send(QiClip(id: UUID().uuidString, from: deviceID, ts: lastTS, text: text))
     }
@@ -216,13 +324,22 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     }
 
     private func send(_ clip: QiClip) {
+        pending = clip
         guard let key, let t = task, status == .connected,
               let d = try? key.seal(clip),
               let body = try? JSONEncoder().encode(QiFrame(t: "clip", d: d)), body.count <= QiProtocolLimits.maxFrame,
               let s = String(data: body, encoding: .utf8)
-        else { pending = clip; return }
-        t.send(.string(s)) { [weak self] err in
-            if err != nil { DispatchQueue.main.async { self?.pending = clip; self?.drop() } }
+        else {
+            if key != nil, status == .offline { ensureConnected() }
+            return
+        }
+        let gen = generation
+        t.send(.string(s)) { [weak self, weak t] err in
+            DispatchQueue.main.async {
+                guard let self, let t, gen == self.generation, self.task === t else { return }
+                if err != nil { self.drop(immediateRetry: true) }
+                else if self.pending?.id == clip.id { self.pending = nil }
+            }
         }
     }
 }

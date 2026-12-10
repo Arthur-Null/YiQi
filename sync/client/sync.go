@@ -488,7 +488,7 @@ func (s *Syncer) OnLocalCopy(text string) {
 		return
 	}
 	s.lastText = text
-	s.lastTS = time.Now().UnixMilli()
+	s.lastTS = max(time.Now().UnixMilli(), s.lastTS+1)
 	clip := protocol.Clip{
 		ID:   randomHex(12),
 		From: s.DeviceID,

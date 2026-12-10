@@ -131,6 +131,23 @@ enum QiStore {
         try? "\(h.label)\n\(h.rime.joined(separator: " "))\n".write(to: f, atomically: true, encoding: .utf8)
     }
 
+    // C3: Persist the system change counter without reading protected clipboard text.
+    static var lastPasteboardChangeCount: Int? {
+        get {
+            let file = containerDir.appendingPathComponent("pasteboard-change-count.txt")
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        set {
+            let file = containerDir.appendingPathComponent("pasteboard-change-count.txt")
+            if let count = newValue {
+                try? String(count).write(to: file, atomically: true, encoding: .utf8)
+            } else {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
     // C3: 共享最新一条同步剪贴板文本，键盘刚打开时立即可在候选栏显示。
     static var latestClip: CachedClip? {
         get {

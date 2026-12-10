@@ -3,8 +3,11 @@ package com.osfans.trime.qi
 import android.content.ClipData
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,10 +124,15 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
     val status: StateFlow<Status> = _status
 
     private lateinit var prefs: SharedPreferences
-    private val client = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build()
-    private var key: QiKey? = null
-    private var socket: WebSocket? = null
-    private var generation = 0
+    private val client = OkHttpClient.Builder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .build()
+    @Volatile private var key: QiKey? = null
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var generation = 0
+    @Volatile private var lastActivityMs = 0L
+    @Volatile var onRemoteClip: ((String) -> Unit)? = null
     private var retryDelay = 1000L
     private var retryJob: Job? = null
 
@@ -146,7 +154,9 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
 
     val pairCode: String? get() = prefs.getString("pair_code", null)
 
+    @Synchronized
     fun init(context: Context) {
+        if (::prefs.isInitialized) return
         val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             context.createDeviceProtectedStorageContext()
         } else {
@@ -155,6 +165,29 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         prefs = ctx.getSharedPreferences("qi_sync", Context.MODE_PRIVATE)
         key = pairCode?.let { QiKey.parse(it) }
         connect()
+        // One process-wide registration; missing permission/older platforms keep ping retries.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) runCatching {
+            val manager = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            var current = manager.activeNetwork
+            var initialReceived = false
+            manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    synchronized(this@QiSync) {
+                        val initial = !initialReceived
+                        initialReceived = true
+                        val previous = current
+                        current = network
+                        if ((initial && previous != null) || previous == network) return
+                        if (key != null) forceReconnect()
+                    }
+                }
+                override fun onLost(network: Network) {
+                    synchronized(this@QiSync) {
+                        if (current == network) current = null
+                    }
+                }
+            })
+        }
     }
 
     fun save(k: QiKey) {
@@ -193,8 +226,22 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         socket?.send(JSONObject().put("t", "invite-end").toString())
     }
 
+    @Synchronized
     fun reconnectNow() {
         if (_status.value == Status.Connected) return
+        forceReconnect()
+    }
+
+    @Synchronized
+    fun onKeyboardShow() {
+        if (_status.value != Status.Connected ||
+            SystemClock.elapsedRealtime() - lastActivityMs > 25_000L) {
+            forceReconnect()
+        }
+    }
+
+    @Synchronized
+    private fun forceReconnect() {
         retryDelay = 1000L
         connect()
     }
@@ -217,46 +264,72 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (gen != generation) return
-                    _status.value = Status.Connected
-                    retryDelay = 1000L
-                    synchronized(lock) { pending?.also { pending = null } }?.let { send(it) }
-                    startDict(gen)
+                    synchronized(this@QiSync) {
+                        if (gen != generation) return
+                        lastActivityMs = SystemClock.elapsedRealtime()
+                        _status.value = Status.Connected
+                        retryDelay = 1000L
+                        synchronized(lock) { pending?.also { pending = null } }?.let { send(it) }
+                        if (gen == generation) startDict(gen)
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (gen != generation) return
-                    runCatching { receive(text) }
+                    synchronized(this@QiSync) {
+                        if (gen != generation) return
+                        lastActivityMs = SystemClock.elapsedRealtime()
+                        runCatching { receive(text, gen) }
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (gen != generation) return
-                    // C5: 服务器不再认可这台设备（同步组已在服务器上重置）时不再重试
-                    if (response?.code == 401) {
-                        _status.value = Status.Invalid
-                    } else {
-                        retry(gen)
+                    synchronized(this@QiSync) {
+                        if (gen != generation) return
+                        // C5: 服务器不再认可这台设备（同步组已在服务器上重置）时不再重试
+                        if (response?.code == 401) {
+                            generation++
+                            retryJob?.cancel()
+                            dictJob?.cancel()
+                            socket = null
+                            _status.value = Status.Invalid
+                        } else {
+                            retry(gen)
+                        }
                     }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (gen == generation) retry(gen)
+                    synchronized(this@QiSync) {
+                        if (gen == generation) retry(gen)
+                    }
                 }
             },
         )
     }
 
+    @Synchronized
     private fun retry(gen: Int) {
+        if (gen != generation) return
+        generation++
+        val retryGen = generation
+        socket?.cancel()
+        socket = null
+        dictJob?.cancel()
+        retryJob?.cancel()
         _status.value = Status.Offline
         val wait = retryDelay
         retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
         retryJob = launch {
             delay(wait)
-            if (gen == generation) connect()
+            synchronized(this@QiSync) {
+                if (retryGen == generation) connect()
+            }
         }
     }
 
-    private fun receive(frame: String) {
+    @Synchronized
+    private fun receive(frame: String, gen: Int) {
+        if (gen != generation) return
         val f = JSONObject(frame)
         val k = key ?: return
         if (f.optString("t") == "join") {
@@ -275,22 +348,30 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         if (f.optString("t") != "clip") return
         val clip = JSONObject(String(k.open(f.getString("d")), Charsets.UTF_8))
         val text = clip.getString("text")
+        val timestamp = clip.getLong("ts")
         synchronized(lock) {
             if (clip.optString("from") == deviceId || clip.getLong("ts") <= lastTs) return
             lastTs = clip.getLong("ts")
             lastText = text
         }
         launch(Dispatchers.Main) {
-            clipboardManager.setPrimaryClip(ClipData.newPlainText("Qi", text))
+            // Reconnecting the same group must not discard an already accepted clip.
+            val activeKey = key ?: return@launch
+            if (activeKey.server != k.server || !activeKey.raw.contentEquals(k.raw)) return@launch
+            synchronized(lock) { if (lastTs != timestamp) return@launch }
+            val callback = onRemoteClip
+            if (callback != null) callback(text)
+            else clipboardManager.setPrimaryClip(ClipData.newPlainText("Qi", text))
         }
     }
 
+    @Synchronized
     fun onLocalCopy(text: String) {
         if (!::prefs.isInitialized || key == null) return
         val clip = synchronized(lock) {
             if (text == lastText) return
             lastText = text
-            lastTs = System.currentTimeMillis()
+            lastTs = maxOf(System.currentTimeMillis(), lastTs + 1)
             JSONObject()
                 .put("id", UUID.randomUUID().toString())
                 .put("from", deviceId)
@@ -325,13 +406,17 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         }
     }
 
+    @Synchronized
     private fun send(clip: JSONObject) {
         val k = key ?: return
         val s = socket
         val frame = JSONObject().put("t", "clip").put("d", k.seal(clip.toString().toByteArray(Charsets.UTF_8)))
-        if (s == null || _status.value != Status.Connected || !s.send(frame.toString())) {
+        if (s == null || _status.value != Status.Connected) {
             synchronized(lock) { pending = clip }
-            reconnectNow()
+            if (_status.value != Status.Connecting) forceReconnect()
+        } else if (!s.send(frame.toString())) {
+            synchronized(lock) { pending = clip }
+            forceReconnect()
         }
     }
 }

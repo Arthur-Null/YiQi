@@ -14,9 +14,59 @@ private final class Storage: QiSyncStorage {
     let directory = FileManager.default.temporaryDirectory
     let deviceID = "test-device"
     var latestClip: QiCachedText?
+    var lastChangeCount: Int?
 }
 
 final class CoreTests: XCTestCase {
+    func testColdStartWithPersistedChangeCountNeverReadsOrUploadsOldPasteboard() {
+        let clipboard = Clipboard(), storage = Storage()
+        clipboard.changeCount = 7; clipboard.text = "old local clipboard"
+        storage.lastChangeCount = 7
+        let remote = QiCachedText(text: "new remote clipboard", ts: 100, fromRemote: true)
+        storage.latestClip = remote
+        let client = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client.configure(QiKey(server: URL(string: "ws://127.0.0.1:1/v1/ws")!))
+        defer { client.disconnect() }
+        client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.reads, 0)
+        XCTAssertEqual(storage.latestClip, remote)
+    }
+
+    func testExplicitRecopyOfSameTextAdvancesLogicalClockWithoutPollingEcho() {
+        let clipboard = Clipboard(), storage = Storage()
+        let future = Int64(Date().timeIntervalSince1970 * 1000) + 60_000
+        clipboard.text = "same text"; clipboard.changeCount = 7
+        storage.lastChangeCount = 7
+        storage.latestClip = QiCachedText(text: "same text", ts: future, fromRemote: true)
+        let client = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client.configure(QiKey(server: URL(string: "ws://127.0.0.1:1/v1/ws")!))
+        defer { client.disconnect() }
+        clipboard.changeCount = 8
+        client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(storage.latestClip?.ts, future + 1)
+        XCTAssertEqual(storage.latestClip?.fromRemote, false)
+        XCTAssertEqual(storage.lastChangeCount, 8)
+        client.syncLocalPasteboardIfNeeded()
+        XCTAssertEqual(clipboard.reads, 1)
+        XCTAssertEqual(storage.latestClip?.ts, future + 1)
+    }
+
+    func testLocalCopyAfterFutureRemoteTimestampStillReachesPeer() {
+        let clipboard = Clipboard(), storage = Storage()
+        let future = Int64(Date().timeIntervalSince1970 * 1000) + 60_000
+        storage.latestClip = QiCachedText(text: "remote", ts: future, fromRemote: true)
+        let client = QiClipboardSync(clipboard: clipboard, storage: storage)
+        client.configure(QiKey(server: URL(string: "ws://127.0.0.1:1/v1/ws")!))
+        defer { client.disconnect() }
+        client.onLocalCopy("reply")
+        XCTAssertEqual(storage.latestClip?.ts, future + 1)
+        let otherClipboard = Clipboard(), otherStorage = Storage()
+        otherStorage.latestClip = QiCachedText(text: "remote", ts: future, fromRemote: false)
+        let peer = QiClipboardSync(clipboard: otherClipboard, storage: otherStorage)
+        peer.apply(QiClip(id: "reply", from: "another-device", ts: storage.latestClip!.ts, text: "reply"))
+        XCTAssertEqual(otherClipboard.text, "reply")
+    }
+
     func testTextAndDictionaryWireLimits() throws {
         let key = QiKey(server: URL(string: "wss://sync.example.com/v1/ws")!)
         let atLimit = QiClip(id: "limit", from: "test", ts: 1, text: String(repeating: "a", count: QiKey.maxText))

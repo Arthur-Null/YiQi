@@ -5,8 +5,18 @@ final class KeyboardViewController: UIInputViewController {
     private let topBar = KeyboardTopBar()
     private let keyboardView = KeyboardView()
     private let engine = QiRimeEngine.shared
-    private let sync = QiClipboardSync()
-    private lazy var dictSync = QiDictSync { [weak self] in self?.engine.syncUserData() ?? false }
+    // C3: iOS 每次弹出键盘都会在同一扩展进程里新建控制器；同步连接与宽限期计时器按进程共享，
+    // 新控制器复用同一条 WebSocket，不会出现两条重复连接。
+    private static let sharedSync: QiClipboardSync = {
+        let sync = QiClipboardSync()
+        sync.dict = QiDictSync { QiRimeEngine.shared.syncUserData() }
+        return sync
+    }()
+    private static var disconnectGrace: Timer?
+    private static weak var activeController: KeyboardViewController?
+    // 当前 onIncomingClip 绑定的控制器；它被释放后弱引用自动为 nil
+    private static weak var clipOwner: KeyboardViewController?
+    private var sync: QiClipboardSync { Self.sharedSync }
 
     private var currentSnapshot = QiRimeSnapshot(
         committed: "", preedit: "", candidates: [], highlightedIndex: 0,
@@ -14,6 +24,12 @@ final class KeyboardViewController: UIInputViewController {
     )
     private var clipSuggestion: String?
     private var dismissedClipTS: Int64 = 0
+    // C3: 键盘开着时轮询剪贴板 changeCount（只比对计数，不读正文），有新复制立即推送
+    private var pasteboardTimer: Timer?
+    private var pasteboardObserver: NSObjectProtocol?
+    // 切输入框 / 短切 App 时保留长连接，5 秒内重新出现无需重新握手；更久则在系统挂起扩展前干净断开
+    private static let disconnectGraceInterval: TimeInterval = 5
+    private static let pasteboardPollInterval: TimeInterval = 0.5
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -47,18 +63,26 @@ final class KeyboardViewController: UIInputViewController {
         KeyHaptics.shared.level = QiStore.haptic
         KeyHaptics.shared.prepare()
 
-        // C3: 键盘弹出时连接中转同步剪贴板；若刚收到其他设备复制的文本，立即在候选栏展示并写入系统剪贴板。
-        if hasFullAccess {
-            sync.onIncomingClip = { [weak self] clip in
-                self?.clipSuggestion = clip.text
-                self?.refreshUI()
-            }
-            sync.dict = dictSync
-            sync.configure(QiStore.pairCode.flatMap(QiKey.init(pairCode:)))
-            sync.syncLocalPasteboardIfNeeded()
+        // C3: 键盘弹出时先用缓存瞬出剪贴板气泡，再连接（或探活）中转，最后推送期间本机新复制的文本。
+        Self.activeController = self
+        Self.disconnectGrace?.invalidate()
+        Self.disconnectGrace = nil
+        // 远端剪贴板到达即刷新当前键盘的候选栏气泡与剪贴板面板（面板读 QiStore.latestClip，已由同步层写入）
+        Self.clipOwner = self
+        sync.onIncomingClip = { [weak self] clip in
+            guard let self else { return }
+            if clip.ts != self.dismissedClipTS { self.clipSuggestion = clip.text }
+            self.refreshUI()
         }
+        if hasFullAccess { sync.reloadCachedState() }
         loadRecentCachedClip()
         refreshUI()
+        if hasFullAccess {
+            // 同 key 已连接时 configure 只做 ensureConnected 探活，复用同一条连接
+            sync.configure(QiStore.pairCode.flatMap(QiKey.init(pairCode:)))
+            sync.syncLocalPasteboardIfNeeded()
+            startPasteboardWatch()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -69,7 +93,49 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        sync.disconnect()
+        stopPasteboardWatch()
+        // 新控制器已接管时（它的 viewWillAppear 可能先于本控制器的 viewWillDisappear），不安排断开
+        guard Self.activeController === self else { return }
+        Self.activeController = nil
+        // 不立即断开：宽限期内键盘重新出现（切输入框、短切 App）就沿用原连接
+        Self.disconnectGrace?.invalidate()
+        Self.disconnectGrace = Timer.scheduledTimer(withTimeInterval: Self.disconnectGraceInterval, repeats: false) { _ in
+            KeyboardViewController.disconnectGrace = nil
+            guard KeyboardViewController.activeController == nil else { return }
+            KeyboardViewController.sharedSync.disconnect()
+        }
+    }
+
+    deinit {
+        pasteboardTimer?.invalidate()
+        if let o = pasteboardObserver { NotificationCenter.default.removeObserver(o) }
+        // 回调仍绑定在本控制器（弱引用已随释放清空）时解绑；已被新控制器接管则不动
+        if Self.clipOwner == nil { Self.sharedSync.onIncomingClip = nil }
+    }
+
+    private func startPasteboardWatch() {
+        if pasteboardObserver == nil {
+            pasteboardObserver = NotificationCenter.default.addObserver(
+                forName: UIPasteboard.changedNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.sync.syncLocalPasteboardIfNeeded() }
+        }
+        guard pasteboardTimer == nil else { return }
+        // syncLocalPasteboardIfNeeded 先比对 changeCount，未变化时不读剪贴板正文，不会触发粘贴提示
+        let timer = Timer(timeInterval: Self.pasteboardPollInterval, repeats: true) { [weak self] _ in
+            self?.sync.syncLocalPasteboardIfNeeded()
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        pasteboardTimer = timer
+    }
+
+    private func stopPasteboardWatch() {
+        pasteboardTimer?.invalidate()
+        pasteboardTimer = nil
+        if let o = pasteboardObserver {
+            NotificationCenter.default.removeObserver(o)
+            pasteboardObserver = nil
+        }
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -184,7 +250,11 @@ final class KeyboardViewController: UIInputViewController {
 
     private func loadRecentCachedClip() {
         guard let cached = QiStore.latestClip, !cached.text.isEmpty else { return }
-        let ageMs = Int64(Date().timeIntervalSince1970 * 1000) - cached.ts
+        // cached.ts 是发送端的时钟，对端时钟偏慢时会把刚到的内容误判为过期；优先用本机写入缓存文件的时间
+        let file = QiStore.containerDir.appendingPathComponent("latest-clip.json")
+        let receivedMs = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+            .map { Int64($0.timeIntervalSince1970 * 1000) } ?? cached.ts
+        let ageMs = Int64(Date().timeIntervalSince1970 * 1000) - receivedMs
         if ageMs < KeyboardTheme.clipboardSuggestionTimeout && cached.ts != dismissedClipTS {
             clipSuggestion = cached.text
         }
@@ -236,9 +306,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleReturn() {
+        // 拼音态回车交给 Rime（express_editor: Return → commit_raw_input），上屏原始字母，
+        // 与安卓 / 桌面端一致；空格才上屏高亮候选。
         if currentSnapshot.isComposing {
-            let snap = engine.commitComposition()
-            apply(snap)
+            let res = engine.processKey(code: 0xFF0D) // XK_Return
+            apply(res.handled ? res.snapshot : engine.commitComposition())
             return
         }
         textDocumentProxy.insertText("\n")

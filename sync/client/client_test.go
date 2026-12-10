@@ -14,6 +14,37 @@ import (
 	"qi/sync/relay"
 )
 
+// C3: A slower device must be able to reply after receiving a future timestamp.
+func TestLocalCopyAdvancesLogicalClockAfterFutureRemoteTimestamp(t *testing.T) {
+	k, err := protocol.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour).UnixMilli()
+	s := NewSyncer("slow-device", newMemClip())
+	s.hasKey, s.key = true, k
+	s.apply(protocol.Clip{From: "fast-device", TS: future, Text: "remote"})
+	s.OnLocalCopy("reply")
+	if s.pending == nil || s.pending.TS != future+1 {
+		t.Fatalf("local reply did not advance clock: %#v", s.pending)
+	}
+	frame, err := k.Seal(*s.pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clip, err := k.Open(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb := newMemClip()
+	peer := NewSyncer("fast-device", cb)
+	peer.lastTS = future
+	peer.apply(clip)
+	if got, _ := cb.Read(); got != "reply" {
+		t.Fatalf("peer rejected reply: %q", got)
+	}
+}
+
 type memClip struct {
 	mu   sync.Mutex
 	text string
