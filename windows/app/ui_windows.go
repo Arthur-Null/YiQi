@@ -54,7 +54,7 @@ type App struct {
 
 	hwnd        uintptr
 	hInstance   uintptr
-	icon        uintptr
+	icons       appIcons
 	trayAdded   bool
 	lastClipSeq uint32
 	taskbarMsg  uint32
@@ -129,7 +129,8 @@ func (a *App) run(showWindow bool) {
 	globalApp = a
 	initDPIAware()
 	a.hInstance = getModuleHandle()
-	a.icon = loadAppIcon(a.hInstance)
+	// 托盘与主进程窗口类图标按系统 DPI 取尺寸（任务栏通知区域按系统 DPI 绘制）
+	a.icons = loadAppIcons(a.hInstance, systemDPI())
 	a.taskbarMsg = registerWindowMessage("TaskbarCreated")
 
 	// 主进程窗口永远隐藏，只用来收托盘、剪贴板、定时器与设置窗口子进程的消息；
@@ -139,8 +140,8 @@ func (a *App) run(showWindow bool) {
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		lpfnWndProc:   syscall.NewCallback(wndProc),
 		hInstance:     a.hInstance,
-		hIcon:         a.icon,
-		hIconSm:       a.icon,
+		hIcon:         a.icons.big,
+		hIconSm:       a.icons.small,
 		lpszClassName: className,
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -148,6 +149,10 @@ func (a *App) run(showWindow bool) {
 		0, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(u16("一炁输入法"))),
 		wsOverlapped, 0, 0, 0, 0, 0, 0, a.hInstance, 0,
 	)
+	// UIPI 纵深防御：一炁被以管理员身份启动时，普通权限的再次启动 / 输入法设置入口仍能唤起设置窗，
+	// 资源管理器（普通权限）重启后的 TaskbarCreated 广播也能收到，托盘图标会自动放回。
+	allowMessageThroughUIPI(a.hwnd, wmShowSettings)
+	allowMessageThroughUIPI(a.hwnd, a.taskbarMsg)
 
 	a.addTrayIcon()
 	procAddClipboardListener.Call(a.hwnd)
@@ -582,14 +587,23 @@ func (a *App) trayData(flags uint32) notifyIconDataW {
 	return nid
 }
 
-func (a *App) addTrayIcon() {
+// addTrayIcon 放托盘图标。开机早期资源管理器还没就绪时 NIM_ADD 会失败：此时不标记成功，
+// timerPoll 每秒重试直到放上；图标已存在（例如 TaskbarCreated 与重试撞在一起）时 NIM_ADD 失败但 NIM_MODIFY 成功，同样算放好。
+func (a *App) addTrayIcon() bool {
+	a.mu.Lock()
+	scheme := a.scheme
+	a.mu.Unlock()
 	nid := a.trayData(nifMessage | nifIcon | nifTip)
 	nid.uCallbackMessage = wmTray
-	nid.hIcon = a.icon
-	tip, _ := syscall.UTF16FromString("一炁输入法（" + a.scheme.Title() + "）")
-	copy(nid.szTip[:], tip)
-	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
-	a.trayAdded = true
+	nid.hIcon = a.icons.small
+	tip, _ := syscall.UTF16FromString("一炁输入法（" + scheme.Title() + "）")
+	copy(nid.szTip[:len(nid.szTip)-1], tip)
+	ok, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	if ok == 0 {
+		ok, _, _ = procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+	}
+	a.trayAdded = ok != 0
+	return a.trayAdded
 }
 
 func (a *App) updateTrayTip(scheme client.Scheme) {
@@ -598,7 +612,7 @@ func (a *App) updateTrayTip(scheme client.Scheme) {
 	}
 	nid := a.trayData(nifTip)
 	tip, _ := syscall.UTF16FromString("一炁输入法（" + scheme.Title() + "）")
-	copy(nid.szTip[:], tip)
+	copy(nid.szTip[:len(nid.szTip)-1], tip)
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -694,6 +708,9 @@ func wndProc(hwnd uintptr, umsg uint32, wParam, lParam uintptr) uintptr {
 	case wmTimer:
 		switch wParam {
 		case timerPoll:
+			if !a.trayAdded {
+				a.addTrayIcon() // 开机早期资源管理器未就绪：每秒重试，直到托盘图标放上
+			}
 			cur := a.rime.Scheme()
 			a.mu.Lock()
 			changed := a.scheme != cur

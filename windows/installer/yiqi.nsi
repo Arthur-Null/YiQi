@@ -1,4 +1,4 @@
-; C1, C6: 一炁输入法 Windows 安装程序（AMD64 + x86/x64 TSF）
+﻿; C1, C6: 一炁输入法 Windows 安装程序（AMD64 + x86/x64 TSF）
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -87,8 +87,10 @@ Section "一炁输入法" SecMain
   WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
   SetRegView 32
   WriteRegStr HKLM "Software\YiQi\Weasel" "WeaselRoot" "$INSTDIR"
+  SetShellVarContext current
   WriteRegStr HKCU "Software\YiQi\Weasel" "RimeUserDir" "$APPDATA\YiQi\Rime"
   CreateDirectory "$APPDATA\YiQi\Rime"
+  SetShellVarContext all
 
   nsExec::ExecToLog '"$INSTDIR\YiQiSetup.exe" /i'
   Pop $0
@@ -112,8 +114,13 @@ Section "一炁输入法" SecMain
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "DisplayIcon" "$INSTDIR\YiQi.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "Publisher" "YiQi"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\YiQi" "InstallLocation" "$INSTDIR"
-  Exec '"$INSTDIR\YiQiServer.exe"'
-  Exec '"$INSTDIR\YiQi.exe"'
+  ; Desktop Explorer performs both launches with its ordinary user token.
+  ; The GUI helper uses the documented IShellDispatch2 path, without plugins,
+  ; console windows, or an elevated-launch fallback.
+  nsExec::ExecToLog '"$INSTDIR\YiQiSetup.exe" /launch-user'
+  Pop $0
+  StrCmp $0 "0" +2
+    MessageBox MB_ICONEXCLAMATION "一炁输入法已安装，但无法通过桌面启动（$0）。请从开始菜单打开一炁输入法。"
   Call CheckWebView2
 SectionEnd
 

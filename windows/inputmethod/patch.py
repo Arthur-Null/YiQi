@@ -11,14 +11,16 @@ COMMIT = "9cc96e20dc71b80876b12f689bb5863c76c2a7ed"
 SOURCE = pathlib.Path(sys.argv[1]).resolve()
 PATCH = pathlib.Path(__file__).with_name("yiqi.patch")
 
-def git(*args):
-    return subprocess.check_output(["git", "-C", str(SOURCE), *args])
+def git(*args, input=None):
+    return subprocess.check_output(["git", "-C", str(SOURCE), *args], input=input)
 
 if git("rev-parse", "HEAD").decode().strip() != COMMIT:
     sys.exit(f"Expected Weasel 0.17.4 commit {COMMIT}")
 if git("diff", "--name-only") or git("diff", "--cached", "--name-only"):
     sys.exit("Expected clean Weasel sources; refusing partial or repeated patch")
-git("apply", "--ignore-space-change", "--check", str(PATCH))
+# Canonical patch bytes also accept Windows CRLF checkouts and empty context lines.
+patch_bytes = PATCH.read_bytes().replace(b"\r\n", b"\n")
+git("apply", "--ignore-space-change", "--check", "-", input=patch_bytes)
 
 # C6: Upstream resources are UTF-16. Validate their complete original contents
 # against the fixed commit before changing visible brands, preserving encoding.
@@ -40,6 +42,14 @@ for rel in ["WeaselServer/WeaselServer.rc", "WeaselDeployer/WeaselDeployer.rc",
         re.sub(r'"(?:\\.|[^"\\])*"', lambda m: m.group().replace("Weasel", "YiQi"), line)
         for line in text.split("\n")
     )
+    if rel in ["WeaselServer/WeaselServer.rc", "WeaselTSF/WeaselTSF.rc"]:
+        # C6: Ordinary users only see YiQi settings, updates and service controls.
+        # Background /deploy and /sync remain available to the companion.
+        visible = {"ID_WEASELTRAY_SETTINGS", "ID_WEASELTRAY_CHECKUPDATE",
+                   "ID_WEASELTRAY_RERUN_SERVICE", "ID_WEASELTRAY_QUIT"}
+        text = "\n".join(line for line in text.split("\n")
+                         if "MENUITEM" not in line or
+                         any(re.search(r"\b" + command + r"\b", line) for command in visible))
     resources.append((path, text.encode("utf-16")))
 tokens = json.loads(PATCH.parents[2].joinpath("design/tokens.json").read_text(encoding="utf-8"))
 header = "#pragma once\n// C6: Generated from design/tokens.json.\nnamespace yiqi {\n"
@@ -50,7 +60,7 @@ for name, color in {
 }.items():
     header += f"inline constexpr unsigned {name} = 0x{color.lstrip('#')};\n"
 header += f"inline constexpr int ControlRadius = {int(tokens['settingsApp']['controlRadius'])};\n}}\n"
-git("apply", "--ignore-space-change", str(PATCH))
+git("apply", "--ignore-space-change", "-", input=patch_bytes)
 (SOURCE / "include/QiDesignTokens.h").write_text(header, encoding="utf-8")
 for name in ["QiSchemeSwitch.h"]:
     (SOURCE / "include" / name).write_bytes(PATCH.with_name(name).read_bytes())

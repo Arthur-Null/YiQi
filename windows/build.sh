@@ -33,6 +33,13 @@ python3 "$ROOT/windows/inputmethod/stage.py" "$RUNTIME" "$STAGE"
 # 3. 交叉编译 Windows YiQi.exe
 (
   cd "$ROOT/windows/app"
+  YIQI_RESOURCE="$ROOT/windows/app/rsrc_windows_amd64.syso"
+  if [ -e "$YIQI_RESOURCE" ]; then
+    echo "Resource file already exists: $YIQI_RESOURCE" >&2
+    exit 1
+  fi
+  python3 "$ROOT/windows/gen_syso.py" "$ROOT/windows/icons/YiQi.ico" "$ROOT/windows/app/yiqi.manifest" "$YIQI_RESOURCE"
+  trap 'rm -f "$YIQI_RESOURCE"' EXIT
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -ldflags "-H=windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/YiQi.exe" .
 )
@@ -43,5 +50,5 @@ rsync -a --delete --exclude '*.md' "$ROOT/desktop-ui/" "$STAGE/desktop-ui/"
 test -f "$STAGE/desktop-ui/index.html"
 
 # 4. 使用 NSIS 打包安装程序
-makensis -V2 "-DSTAGE_DIR=$STAGE" "-DDIST_DIR=$ROOT/dist" "-DICON_FILE=$ROOT/windows/icons/YiQi.ico" "$ROOT/windows/installer/yiqi.nsi"
+makensis -INPUTCHARSET UTF8 -V2 "-DSTAGE_DIR=$STAGE" "-DDIST_DIR=$ROOT/dist" "-DICON_FILE=$ROOT/windows/icons/YiQi.ico" "$ROOT/windows/installer/yiqi.nsi"
 echo "$ROOT/dist/YiQi-Windows-Setup.exe"

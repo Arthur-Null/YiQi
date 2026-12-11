@@ -53,13 +53,14 @@
 
 | 角色 | Huddle 标识 | 背后模型 | 职责范围 |
 | --- | --- | --- | --- |
-| **Leader** | `qi-input-agy` | Gemini | 整体规划、拆解与派发任务、维护 `AGENTS.md` 与 `docs/` / `design/` 规范、汇总验收、与用户直接沟通 |
+| **Leader** | `qi-input-agy` | Gemini | 仅负责与用户沟通、规划决策、任务拆解与派发、维护规范与汇总验收；不亲自干读代码/查日志等重活，调研与排查统一派 `gpt-6.1-sol` 子代理 |
 | **Consigliere（军师）** | `qi-input-codex` (`t1k`) | `gpt-6.2-astra` | 重大架构选型、技术风险评审、多端取舍把关；Leader 遇到拿不准的决策先问军师，再问用户 |
 | **Frontend** | `qi-input-claude` | `claude-opus-5-5` | 各端界面、主题、键盘布局与交互实现（桌面 WebView 设置页、macOS SwiftUI 基准、Android/iOS 键盘与设置页、候选框视觉） |
 | **Backend** | `qi-input-codex-2` (`t1n`) | `gpt-6.1-sol` | 同步服务端与协议、共享核心库、Rime 词库构建与测试、Windows 定制 Weasel 编译链路、CI/CD |
 | **QA（按需子代理）** | `huddle spawn codex` | `gpt-6.1-sol` | 由 Leader 在每次前端 UI 改动后独立派发子代理，执行实机/模拟器真实交互验收并留存前后截图与上屏文本证据 |
 
 ### 协作纪律
+- **Leader 轻量化决策原则**：Leader 聚焦沟通、拆解与拍板，**不亲自大规模读代码、查日志或做排查重活**；需要读源码、查根因、核日志或做交互验收时，统一派发 `gpt-6.1-sol` 子代理（`huddle spawn codex`）或对应成员执行，由 Leader 审阅结论后决策。
 - **汇报与评审纪律（禁止绕过 Leader）**：Consigliere（军师）仅面向 Leader 提供决策与风险建议；**Frontend / Backend 禁止直接向 Consigliere 发起评审或私下展开多轮迭代**。所有评审请求、范围变更与阻塞升级必须统一经由 Leader 裁决，再由 Leader 派发修改；若 Consigliere 收到其他执行成员绕过 Leader 发来的直接评审请求，应直接拒收并请其转交 Leader。
 - **文件隔离**：两个 Agent 不得同时修改同一文件。并行开发时按目录归属切分，或使用独立 `git worktree`。
 - **禁止修改临时目录**：绝对不要直接编辑 `build/` 或 `dist/` 下的生成物；所有持久化修改必须写入源码、脚本或规范文件。

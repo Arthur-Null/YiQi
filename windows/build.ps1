@@ -48,14 +48,27 @@ if ($LASTEXITCODE -ne 0) { throw "Custom YiQi runtime validation failed" }
 Copy-Item -Recurse -Force "$RimeOut\*" "$Stage\data\"
 
 # 3. 编译 Go 版一炁设置与剪贴板同步伴侣（YiQi.exe）
-Push-Location "$Root\windows\app"
-$env:GOOS = "windows"
-$env:GOARCH = "amd64"
-$env:CGO_ENABLED = "0"
-go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi.exe" .
-if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
-if (-not (Test-Path "$Stage\YiQi.exe")) { throw "YiQi.exe was not created at $Stage\YiQi.exe" }
-Pop-Location
+$Syso = "$Root\windows\app\rsrc_windows_amd64.syso"
+if (Test-Path $Syso) { throw "Resource file already exists: $Syso" }
+$GeneratedResources = $false
+try {
+    python "$Root\windows\gen_syso.py" "$Root\windows\icons\YiQi.ico" "$Root\windows\app\yiqi.manifest" $Syso
+    if ($LASTEXITCODE -ne 0) { throw "Generate YiQi PE resources failed" }
+    $GeneratedResources = $true
+    Push-Location "$Root\windows\app"
+    try {
+        $env:GOOS = "windows"
+        $env:GOARCH = "amd64"
+        $env:CGO_ENABLED = "0"
+        go build -ldflags "-H=windowsgui -s -w -X main.version=$Version" -o "$Stage\YiQi.exe" .
+        if ($LASTEXITCODE -ne 0) { throw "Build YiQi.exe failed" }
+        if (-not (Test-Path "$Stage\YiQi.exe")) { throw "YiQi.exe was not created at $Stage\YiQi.exe" }
+    } finally {
+        Pop-Location
+    }
+} finally {
+    if ($GeneratedResources) { Remove-Item -LiteralPath $Syso -Force -ErrorAction SilentlyContinue }
+}
 
 # C6: 共享设置页 desktop-ui（WebView2 加载，ADR-001），不含说明文档
 $UiStage = "$Stage\desktop-ui"
@@ -66,6 +79,6 @@ Get-ChildItem -Force "$Root\desktop-ui" | Where-Object { $_.Extension -ne ".md" 
 if (-not (Test-Path "$UiStage\index.html")) { throw "desktop-ui is missing" }
 
 # 4. 使用 NSIS 打包安装程序
-makensis /V2 "/DSTAGE_DIR=$Stage" "/DDIST_DIR=$Root\dist" "/DICON_FILE=$Root\windows\icons\YiQi.ico" "$Root\windows\installer\yiqi.nsi"
+makensis /INPUTCHARSET UTF8 /V2 "/DSTAGE_DIR=$Stage" "/DDIST_DIR=$Root\dist" "/DICON_FILE=$Root\windows\icons\YiQi.ico" "$Root\windows\installer\yiqi.nsi"
 if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed" }
 Write-Host "Built: $Root\dist\YiQi-Windows-Setup.exe"
