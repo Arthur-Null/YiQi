@@ -904,6 +904,63 @@ patch(POP + "PopupKeyboardUi.kt",
       "    @Suppress(\"unused\")\n"
       "    private fun upstreamOnChangeFocus(x: Float, y: Float): Boolean {\n")
 
+# F11: 回车键按输入框类型显示「发送 / 搜索 / 前往」并真正执行，与 iOS returnKeyType 一致。
+# 多行输入框一律带 IME_FLAG_NO_ENTER_ACTION（TextView 自动加），上游据此在微信、QQ 等聊天框里只显示「换行」。
+# TextView 只会自动补 NEXT / DONE，SEND / SEARCH / GO 只可能是应用自己声明的：带这三种动作时不理会
+# NO_ENTER_ACTION，键帽与动作都按声明来（标签与动作共用 resolve，始终一致）；
+# 记事本、备忘录的多行框是自动补的 DONE / NEXT 或没有动作，仍然显示「换行」并插入换行符。
+# 拼音组合态回车由 Rime 上屏原文，不经过这里（不变）。
+EEA = "app/src/main/java/com/osfans/trime/ime/core/EditorEnterAction"
+patch(EEA + ".kt",
+      "        if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL ||\n"
+      "            imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0\n"
+      "        ) {\n"
+      "            return null\n"
+      "        }\n",
+      "        if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL) return null\n"
+      "        if (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) {\n"
+      "            return (imeOptions and EditorInfo.IME_MASK_ACTION).takeIf {\n"
+      "                it == EditorInfo.IME_ACTION_SEND || it == EditorInfo.IME_ACTION_SEARCH || it == EditorInfo.IME_ACTION_GO\n"
+      "            }\n"
+      "        }\n")
+patch(EEA.replace("/main/", "/test/") + "Test.kt",
+      '        "NO_ENTER_ACTION suppresses both standard and custom actions regardless of label mode" {\n'
+      "            for (custom in listOf(false, true)) {\n"
+      "                val action = EditorEnterAction.resolve(\n"
+      "                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,\n"
+      "                    EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION,\n"
+      "                    if (custom) 42 else EditorInfo.IME_ACTION_UNSPECIFIED,\n"
+      "                    if (custom) \"Approve\" else null,\n"
+      "                )\n"
+      "                action shouldBe null\n"
+      "                for (mode in 0..3) enterLabel(action, \"Approve\", mode) shouldBe \"Theme return\"\n"
+      "            }\n"
+      "        }\n",
+      '        "NO_ENTER_ACTION keeps app-declared Send, Search and Go (chat boxes) but drops custom IDs" {\n'
+      "            val multi = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE\n"
+      "            for (id in listOf(EditorInfo.IME_ACTION_SEND, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_GO)) {\n"
+      "                for (custom in listOf(false, true)) {\n"
+      "                    val action = EditorEnterAction.resolve(\n"
+      "                        multi,\n"
+      "                        id or EditorInfo.IME_FLAG_NO_ENTER_ACTION,\n"
+      "                        if (custom) 42 else EditorInfo.IME_ACTION_UNSPECIFIED,\n"
+      "                        if (custom) \"Approve\" else null,\n"
+      "                    )\n"
+      "                    action shouldBe id\n"
+      "                    enterLabel(action, \"Approve\", 0) shouldBe enterThemeLabels[id]\n"
+      "                }\n"
+      "            }\n"
+      "        }\n\n"
+      '        "NO_ENTER_ACTION on notes-style editors (auto DONE / NEXT, none) still inserts a newline" {\n'
+      "            val multi = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE\n"
+      "            for (id in listOf(EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_PREVIOUS,\n"
+      "                EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED)) {\n"
+      "                val action = EditorEnterAction.resolve(multi, id or EditorInfo.IME_FLAG_NO_ENTER_ACTION, 0, null)\n"
+      "                action shouldBe null\n"
+      "                for (mode in 0..3) enterLabel(action, \"Approve\", mode) shouldBe \"Theme return\"\n"
+      "            }\n"
+      "        }\n")
+
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
     "app/src/main/res/values-zh-rCN/strings.xml": [
