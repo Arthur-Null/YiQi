@@ -14,6 +14,7 @@ if ((git -C $Source rev-parse HEAD).Trim() -ne $Commit) { throw 'Unexpected upst
 python "$PSScriptRoot\patch.py" $Source
 Check-Native 'Patch Weasel'
 Push-Location $Source
+$PreviousClOptions = $env:_CL_
 try {
     # C1: Fixed 1.13.1 SDKs match the upstream librime gitlink (1c23358).
     # Avoid get-rime.ps1: its dev mode can terminate the user's original Weasel.
@@ -80,6 +81,8 @@ try {
     $env:PRODUCT_VERSION = '0.17.4.0'; $env:FILE_VERSION = '0.17.4.0'
     cscript.exe //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION
     Check-Native 'Render MSBuild properties'
+    # Upstream comments/narrow strings are UTF-8 too; never inherit the runner's ACP.
+    $env:_CL_ = "$PreviousClOptions /utf-8"
     foreach ($Platform in @('x64', 'Win32')) {
         # TSF and IME share .lib/.exp outputs on both architectures; serialize projects.
         msbuild.exe weasel.sln /m:1 /t:Build /p:Configuration=Release "/p:Platform=$Platform" /p:PlatformToolset=v143
@@ -106,5 +109,8 @@ try {
     # C6: Consumers verify this manifest plus every runtime file, including the patched TSF.
     python "$PSScriptRoot\runtime.py" manifest $Output
     Check-Native 'Validate runtime PE architectures and write manifest'
-} finally { Pop-Location }
+} finally {
+    $env:_CL_ = $PreviousClOptions
+    Pop-Location
+}
 Write-Host "Built custom YiQi runtime: $Output"

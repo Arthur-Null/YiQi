@@ -196,12 +196,37 @@ const (
 	uiDefaultCSS   = 640
 )
 
-// clientSizeFor 按显示器 DPI 把页面尺寸（CSS 像素）换成窗口客户区的物理像素，高度不超过 maxClientH（工作区可用高度）。
-func clientSizeFor(cssHeight float64, dpi uint32, maxClientH int32) (int32, int32) {
+// textScaleFactor 从 WebView2 的 RasterizationScale（= 显示器缩放 × 系统「文本大小」）里拆出文本大小倍数。
+// 只在 RasterizationScale 刚确认是最新值时调用（嵌入完成、RasterizationScaleChanged 事件），
+// 之后显示器 DPI 变化时窗口按「新 DPI × 文本倍数」开，不必等 WebView2 异步更新，也不会先缩回旧尺寸再放大。
+// 读不到或数值异常（0、旧版 PutRasterizationScale 传错寄存器读到的近 0 垃圾、NaN）时按 1。
+func textScaleFactor(raster float64, dpi uint32) float64 {
 	if dpi == 0 {
 		dpi = 96
 	}
-	scale := float64(dpi) / 96
+	f := raster / (float64(dpi) / 96)
+	if math.IsNaN(f) || f < 0.9 || f > 3.5 || math.Abs(f-1) < 0.02 {
+		return 1
+	}
+	return f
+}
+
+// pageScale 给出页面 1 个 CSS 像素对应的物理像素数：窗口所在显示器 DPI / 96 × 文本大小倍数。
+func pageScale(dpi uint32, text float64) float64 {
+	if dpi == 0 {
+		dpi = 96
+	}
+	if math.IsNaN(text) || text <= 0 {
+		text = 1
+	}
+	return float64(dpi) / 96 * text
+}
+
+// clientSizeFor 按页面缩放把页面尺寸（CSS 像素）换成窗口客户区的物理像素，高度不超过 maxClientH（工作区可用高度）。
+func clientSizeFor(cssHeight float64, scale float64, maxClientH int32) (int32, int32) {
+	if math.IsNaN(scale) || scale <= 0 {
+		scale = 1
+	}
 	w := int32(math.Round(uiWidthCSS * scale))
 	if cssHeight <= 0 {
 		cssHeight = uiDefaultCSS
@@ -211,6 +236,17 @@ func clientSizeFor(cssHeight float64, dpi uint32, maxClientH int32) (int32, int3
 		h = maxClientH
 	}
 	return w, h
+}
+
+// clampSpan 把一段 [pos, pos+size) 推回 [lo, hi) 之内；放不下时贴住 lo（标题栏永远可见）。
+func clampSpan(pos, size, lo, hi int32) int32 {
+	if pos+size > hi {
+		pos = hi - size
+	}
+	if pos < lo {
+		pos = lo
+	}
+	return pos
 }
 
 // echoFilterScript 在页面脚本之前注入：WebView2 封装库会把页面发出的每条消息原样回发给页面，

@@ -40,6 +40,13 @@ var (
 	procRegisterWindowMessageW   = user32.NewProc("RegisterWindowMessageW")
 	procLoadCursorW              = user32.NewProc("LoadCursorW")
 	procLoadIconW                = user32.NewProc("LoadIconW")
+	procLoadImageW               = user32.NewProc("LoadImageW")
+	procDestroyIcon              = user32.NewProc("DestroyIcon")
+	procGetSystemMetrics         = user32.NewProc("GetSystemMetrics")
+	procGetSystemMetricsForDpi   = user32.NewProc("GetSystemMetricsForDpi")
+	procSendMessageW             = user32.NewProc("SendMessageW")
+	procChangeWindowMsgFilterEx  = user32.NewProc("ChangeWindowMessageFilterEx")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procSetWindowPos             = user32.NewProc("SetWindowPos")
 	procGetWindowRect            = user32.NewProc("GetWindowRect")
 	procGetClientRect            = user32.NewProc("GetClientRect")
@@ -90,6 +97,7 @@ const (
 	wmSize            = 0x0005
 	wmDestroy         = 0x0002
 	wmSetFocus        = 0x0007
+	wmSetIcon         = 0x0080
 	wmClose           = 0x0010
 	wmEraseBkgnd      = 0x0014
 	wmSettingChange   = 0x001A
@@ -105,6 +113,7 @@ const (
 	wmUIDispatch      = wmApp + 10
 	wmUIApplyState    = wmApp + 11
 	wmUIReload        = wmApp + 12
+	wmUIRefit         = wmApp + 13
 	wmLButtonUp       = 0x0202
 	wmLButtonDblClk   = 0x0203
 	wmRButtonUp       = 0x0205
@@ -115,6 +124,7 @@ const (
 	wsCaption         = 0x00C00000
 	wsSysMenu         = 0x00080000
 	wsMinimizeBox     = 0x00020000
+	swpNoSize         = 0x0001
 	swpNoZOrder       = 0x0004
 	swpNoActivate     = 0x0010
 	smtoAbortIfHung   = 0x0002
@@ -137,6 +147,14 @@ const (
 	tpmReturnCmd      = 0x0100
 	idcArrow          = 32512
 	idiApplication    = 32512
+	imageIcon         = 1
+	iconSmall         = 0
+	iconBig           = 1
+	smCxIcon          = 11
+	smCyIcon          = 12
+	smCxSmIcon        = 49
+	smCySmIcon        = 50
+	msgfltAllow       = 1
 	monitorNearest    = 2
 	monitorPrimary    = 1
 	hkeyCurrentUser   = 0x80000001
@@ -172,6 +190,8 @@ type msg struct {
 	pt      point
 }
 
+// notifyIconDataW 是完整的 NOTIFYICONDATAW（Vista 起的布局），cbSize 取整个结构体大小，
+// 不再用截断结构体让 Shell 去猜版本。
 type notifyIconDataW struct {
 	cbSize           uint32
 	hWnd             uintptr
@@ -180,6 +200,14 @@ type notifyIconDataW struct {
 	uCallbackMessage uint32
 	hIcon            uintptr
 	szTip            [128]uint16
+	dwState          uint32
+	dwStateMask      uint32
+	szInfo           [256]uint16
+	uVersion         uint32
+	szInfoTitle      [64]uint16
+	dwInfoFlags      uint32
+	guidItem         [16]byte
+	hBalloonIcon     uintptr
 }
 
 type monitorInfo struct {
@@ -219,12 +247,71 @@ func initDPIAware() {
 	}
 }
 
-func loadAppIcon(hInstance uintptr) uintptr {
-	icon, _, _ := procLoadIconW.Call(hInstance, 1)
-	if icon == 0 {
-		icon, _, _ = procLoadIconW.Call(0, idiApplication)
+// appIcons 是按指定 DPI 的系统图标尺寸分别加载的大 / 小图标（资源 ID 1，由 .syso 嵌入 windows/icons/YiQi.ico）。
+// 32px 大图标不会被缩成 16px 糊掉；资源缺失时回退系统默认图标（共享句柄，不销毁）。
+type appIcons struct {
+	big, small       uintptr
+	ownBig, ownSmall bool
+}
+
+func systemMetric(index int, dpi uint32) int32 {
+	if dpi != 0 && procGetSystemMetricsForDpi.Find() == nil {
+		if v, _, _ := procGetSystemMetricsForDpi.Call(uintptr(index), uintptr(dpi)); v != 0 {
+			return int32(v)
+		}
 	}
-	return icon
+	v, _, _ := procGetSystemMetrics.Call(uintptr(index))
+	return int32(v)
+}
+
+func loadIconSized(hInstance uintptr, cx, cy int32) uintptr {
+	h, _, _ := procLoadImageW.Call(hInstance, 1, imageIcon, uintptr(cx), uintptr(cy), 0)
+	return h
+}
+
+func loadAppIcons(hInstance uintptr, dpi uint32) appIcons {
+	var ic appIcons
+	ic.big = loadIconSized(hInstance, systemMetric(smCxIcon, dpi), systemMetric(smCyIcon, dpi))
+	ic.ownBig = ic.big != 0
+	ic.small = loadIconSized(hInstance, systemMetric(smCxSmIcon, dpi), systemMetric(smCySmIcon, dpi))
+	ic.ownSmall = ic.small != 0
+	if ic.big == 0 {
+		ic.big, _, _ = procLoadIconW.Call(0, idiApplication)
+	}
+	if ic.small == 0 {
+		ic.small = ic.big
+	}
+	return ic
+}
+
+func (ic appIcons) release() {
+	if ic.ownBig && ic.big != 0 {
+		procDestroyIcon.Call(ic.big)
+	}
+	if ic.ownSmall && ic.small != 0 {
+		procDestroyIcon.Call(ic.small)
+	}
+}
+
+// setWindowIcons 把标题栏 / Alt+Tab 图标换成这组图标。
+func setWindowIcons(hwnd uintptr, ic appIcons) {
+	procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, ic.small)
+	procSendMessageW.Call(hwnd, wmSetIcon, iconBig, ic.big)
+}
+
+// allowMessageThroughUIPI 让低完整性级别的进程也能把 msg 投递到 hwnd（UIPI 纵深防御）：
+// 即便一炁以管理员身份运行，普通权限的开始菜单再次启动或输入法设置入口发来的唤起消息也不会被静默丢弃。
+func allowMessageThroughUIPI(hwnd uintptr, msg uint32) {
+	if hwnd == 0 || msg == 0 || procChangeWindowMsgFilterEx.Find() != nil {
+		return
+	}
+	procChangeWindowMsgFilterEx.Call(hwnd, uintptr(msg), msgfltAllow, 0)
+}
+
+func windowPID(hwnd uintptr) uint32 {
+	var pid uint32
+	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	return pid
 }
 
 func registerWindowMessage(name string) uint32 {
