@@ -1,8 +1,13 @@
 package com.osfans.trime.qi
 
+import android.os.SystemClock
 import com.osfans.trime.core.data.DataManager
 import com.osfans.trime.daemon.RimeDaemon
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 // C9: 用户词库快照文件：Rime 同步用户资料时把本机词库导出到 sync/<本机安装号>/，并合并 sync/ 下其他文件夹里的快照。
@@ -33,10 +38,50 @@ object QiDict {
         return tmp.renameTo(f)
     }
 
-    suspend fun sync() {
+    @Volatile private var keyboardVisible = false
+    @Volatile private var pendingSync = false
+    @Volatile private var idleAfter = 0L
+    private val hidden = Channel<Unit>(Channel.CONFLATED)
+    private val syncLock = Mutex()
+
+    fun setKeyboardVisible(visible: Boolean) {
+        if (!visible) idleAfter = SystemClock.elapsedRealtime() + 1_500L
+        keyboardVisible = visible
+        if (!visible && pendingSync) hidden.trySend(Unit)
+    }
+
+    // Keep the retry inside the connection job so disconnect cancels both
+    // maintenance and its subsequent upload. Never hold a session while idle.
+    suspend fun sync() = syncLock.withLock {
+        pendingSync = true
+        try {
+            while (true) {
+                val grace = idleAfter - SystemClock.elapsedRealtime()
+                if (!keyboardVisible && grace <= 0 && maybeMerge()) break
+                val remaining = idleAfter - SystemClock.elapsedRealtime()
+                val wait = if (!keyboardVisible && remaining > 0) remaining else 60_000L
+                withTimeoutOrNull(wait) { hidden.receive() }
+            }
+        } finally {
+            pendingSync = false
+        }
+    }
+
+    private suspend fun maybeMerge(): Boolean {
         val session = RimeDaemon.createSession("qi-dict")
         try {
-            withTimeout(5 * 60_000L) { session.runOnReady { syncUserData() } }
+            return withTimeout(5 * 60_000L) {
+                session.runOnReady {
+                    // Readiness can suspend across a new input session.
+                    if (keyboardVisible || statusCached.isComposing ||
+                        SystemClock.elapsedRealtime() < idleAfter) {
+                        false
+                    } else {
+                        syncUserData()
+                        true
+                    }
+                }
+            }
         } finally {
             RimeDaemon.destroySession("qi-dict")
         }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"qi/sync/client"
 	"qi/sync/protocol"
 )
 
@@ -159,5 +160,100 @@ func TestMacCleansLegacyCopies(t *testing.T) {
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The relay removes an invitation when its owning socket disconnects.
+// Force a transport failure and require the same code to work on a new socket.
+func TestSwiftInviteSurvivesReconnect(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "main.swift"), filepath.Join(dir, "inviter")
+	if err := os.WriteFile(src, []byte(`
+import Foundation
+import YiQiCore
+final class Board: QiClipboardAdapter {
+    var changeCount = 0
+    func readText() -> String? { nil }
+    func writeText(_ text: String) {}
+}
+final class Storage: QiSyncStorage {
+    let directory = FileManager.default.temporaryDirectory
+    let deviceID = "swift-inviter"
+    var latestClip: QiCachedText?
+}
+let syncer = QiClipboardSync(clipboard: Board(), storage: Storage())
+syncer.onStatus = { status in
+    if status == .connected, syncer.inviteCode == nil {
+        guard let code = syncer.startInvite() else { exit(1) }
+        print(code)
+        fflush(stdout)
+    }
+}
+syncer.configure(QiKey(pairCode: CommandLine.arguments[1])!)
+RunLoop.main.run()
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := append(macCoreLinkArgs(t, root), "-O", "-o", bin, src)
+	if out, err := exec.Command("swiftc", args...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	setup, err := NewSetupCode(dir, time.Minute, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := client.Register(ctx, srv.Client(), srv.URL, setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := exec.CommandContext(ctx, bin, pair)
+	peer.Stderr = os.Stderr
+	out, err := peer.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = peer.Wait() }()
+	sc := bufio.NewScanner(out)
+	if !sc.Scan() || len(sc.Text()) != 6 {
+		t.Fatal("Swift did not issue an invitation")
+	}
+	code := sc.Text()
+	var previous *websocket.Conn
+	for round := 0; round < 2; round++ {
+		var active *websocket.Conn
+		for active == nil {
+			s.mu.Lock()
+			for _, g := range s.groups {
+				if g.invite != nil && g.invite.conn != previous {
+					active = g.invite.conn
+				}
+			}
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				t.Fatalf("no invitation in round %d", round)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		joined, err := client.Join(ctx, srv.Client(), srv.URL, code)
+		if err != nil || joined != pair {
+			t.Fatalf("round %d: group mismatch or join error %v", round, err)
+		}
+		if round == 0 {
+			previous = active
+			_ = active.CloseNow()
+		}
 	}
 }

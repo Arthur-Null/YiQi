@@ -131,7 +131,6 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
     @Volatile private var key: QiKey? = null
     @Volatile private var socket: WebSocket? = null
     @Volatile private var generation = 0
-    @Volatile private var lastActivityMs = 0L
     @Volatile var onRemoteClip: ((String) -> Unit)? = null
     private var retryDelay = 1000L
     private var retryJob: Job? = null
@@ -190,13 +189,16 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         }
     }
 
+    @Synchronized
     fun save(k: QiKey) {
+        if (key?.pairCode != k.pairCode) stopInvite()
         prefs.edit().putString("pair_code", k.pairCode).apply()
         key = k
         retryDelay = 1000L
         connect()
     }
 
+    @Synchronized
     fun leave() {
         stopInvite()
         prefs.edit().remove("pair_code").apply()
@@ -207,23 +209,40 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
     val server: String? get() = key?.server
 
     // C5: 「添加设备」：生成 6 位临时密码，新设备凭它取得同步组密钥
-    @Volatile
-    var inviteCode: String? = null
-        private set
+    private var activeCode: String? = null
+    private var inviteExpiresAt = 0L
+    private var inviteExpiry: Job? = null
+    val inviteCode: String?
+        @Synchronized get() = activeCode?.takeIf { SystemClock.elapsedRealtime() < inviteExpiresAt }
 
+    @Synchronized
     fun startInvite(): String? {
-        val s = socket ?: return null
-        if (_status.value != Status.Connected) return null
+        if (socket == null || _status.value != Status.Connected) return null
         val code = String.format(java.util.Locale.ROOT, "%06d", SecureRandom().nextInt(1_000_000))
-        inviteCode = code
-        s.send(JSONObject().put("t", "invite").toString())
+        activeCode = code
+        inviteExpiresAt = SystemClock.elapsedRealtime() + 300_000L
+        inviteExpiry?.cancel()
+        inviteExpiry = launch {
+            delay(300_000L)
+            synchronized(this@QiSync) {
+                if (inviteCode == null) stopInvite()
+            }
+        }
+        sendControl(JSONObject().put("t", "invite"))
         return code
     }
 
+    @Synchronized
     fun stopInvite() {
-        if (inviteCode == null) return
-        inviteCode = null
-        socket?.send(JSONObject().put("t", "invite-end").toString())
+        if (activeCode == null) return
+        activeCode = null
+        inviteExpiry?.cancel()
+        inviteExpiry = null
+        sendControl(JSONObject().put("t", "invite-end"))
+    }
+
+    private fun sendControl(frame: JSONObject) {
+        if (_status.value == Status.Connected && socket?.send(frame.toString()) != true) retry(generation)
     }
 
     @Synchronized
@@ -234,8 +253,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
 
     @Synchronized
     fun onKeyboardShow() {
-        if (_status.value != Status.Connected ||
-            SystemClock.elapsedRealtime() - lastActivityMs > 25_000L) {
+        if (_status.value != Status.Connected && _status.value != Status.Connecting) {
             forceReconnect()
         }
     }
@@ -266,9 +284,10 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(this@QiSync) {
                         if (gen != generation) return
-                        lastActivityMs = SystemClock.elapsedRealtime()
                         _status.value = Status.Connected
                         retryDelay = 1000L
+                        if (inviteCode != null) sendControl(JSONObject().put("t", "invite"))
+                        if (gen != generation) return
                         synchronized(lock) { pending?.also { pending = null } }?.let { send(it) }
                         if (gen == generation) startDict(gen)
                     }
@@ -277,7 +296,6 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     synchronized(this@QiSync) {
                         if (gen != generation) return
-                        lastActivityMs = SystemClock.elapsedRealtime()
                         runCatching { receive(text, gen) }
                     }
                 }
@@ -335,7 +353,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         if (f.optString("t") == "join") {
             val code = inviteCode ?: return
             val reply = QiPairing.sealGroupKey(f.getString("d"), code, k)
-            socket?.send(JSONObject().put("t", "join-ok").put("j", f.getString("j")).put("d", reply).toString())
+            sendControl(JSONObject().put("t", "join-ok").put("j", f.getString("j")).put("d", reply))
             return
         }
         if (f.optString("t") == "dict") {
@@ -390,17 +408,19 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
                 if (!first) {
                     kotlinx.coroutines.withTimeoutOrNull(30 * 60_000L) {
                         dictKick.receive()
-                        delay(20_000)
                     }
                 }
                 first = false
-                runCatching { QiDict.sync() }
+                if (runCatching { QiDict.sync() }.isFailure || gen != generation) continue
                 val text = QiDict.ownSnapshot() ?: continue
                 val fp = QiDict.fingerprint(text)
                 if (fp != dictSent && gen == generation) {
                     val sealed = runCatching { key?.sealDict(text) }.getOrNull() ?: continue
                     val frame = JSONObject().put("t", "dict").put("f", deviceId).put("d", sealed)
-                    if (socket?.send(frame.toString()) == true) dictSent = fp
+                    synchronized(this@QiSync) {
+                        if (gen != generation) return@launch
+                        if (socket?.send(frame.toString()) == true) dictSent = fp else retry(gen)
+                    }
                 }
             }
         }

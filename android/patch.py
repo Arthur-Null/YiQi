@@ -961,6 +961,104 @@ patch(EEA.replace("/main/", "/test/") + "Test.kt",
       "            }\n"
       "        }\n")
 
+# F12: 键盘可见性通知词库同步：键盘展开 / 打字期间不让同步把 Rime 拉进维护态（否则拼音会漏出单个小写字母），
+# 键盘收起或输入法销毁后才放行。QiDict.setKeyboardVisible 是进程级开关，重复调用无副作用。
+IMS = "app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt"
+patch(IMS,
+      "        Timber.d(\"onStartInputView: restarting=$restarting\")\n",
+      "        Timber.d(\"onStartInputView: restarting=$restarting\")\n"
+      "        com.osfans.trime.qi.QiDict.setKeyboardVisible(true)\n")
+patch(IMS,
+      "        Timber.d(\"onFinishInputView: finishingInput=$finishingInput\")\n",
+      "        Timber.d(\"onFinishInputView: finishingInput=$finishingInput\")\n"
+      "        com.osfans.trime.qi.QiDict.setKeyboardVisible(false)\n")
+patch(IMS,
+      "    override fun onDestroy() {\n"
+      "        InputFeedbackManager.destroy()\n",
+      "    override fun onDestroy() {\n"
+      "        com.osfans.trime.qi.QiDict.setKeyboardVisible(false)\n"
+      "        InputFeedbackManager.destroy()\n")
+# F12: 连打 rollover（同 iOS KeyboardView.touchesBegan）：A 键未抬起时 B 键按下，A 若还是普通按下态
+# （没弹长按气泡、没进横滑移光标、不是退格等连发键、不是 Shift 等修饰键），立即取消 A 的长按计时并按普通点击结算
+# （已在上滑预览的按上滑副符号结算）；A 之后的移动与抬起不再触发任何动作。
+# 否则 A 指稍一滞留就会到长按时限，弹出大写气泡并在松手时把大写字母直接上屏。
+patch(KB + "GestureFrame.kt",
+      "    private var swipeTriggered = false\n",
+      "    private var swipeTriggered = false\n"
+      "    private var qiDown = false\n"
+      "    private var qiSettled = false\n")
+patch(KB + "GestureFrame.kt",
+      "                lastSwipeBehavior = KeyBehavior.CLICK\n\n"
+      "                drawableHotspotChanged(x, y)\n",
+      "                lastSwipeBehavior = KeyBehavior.CLICK\n"
+      "                qiDown = true\n"
+      "                qiSettled = false\n\n"
+      "                drawableHotspotChanged(x, y)\n")
+patch(KB + "GestureFrame.kt",
+      "            MotionEvent.ACTION_MOVE -> {\n"
+      "                if (!isEnabled) return false\n",
+      "            MotionEvent.ACTION_MOVE -> {\n"
+      "                if (!isEnabled) return false\n"
+      "                if (qiSettled) return true\n")
+patch(KB + "GestureFrame.kt",
+      "            MotionEvent.ACTION_UP -> {\n",
+      "            MotionEvent.ACTION_UP -> {\n"
+      "                qiDown = false\n"
+      "                if (qiSettled) {\n"
+      "                    isPressed = false\n"
+      "                    cancelJobs()\n"
+      "                    return true\n"
+      "                }\n")
+patch(KB + "GestureFrame.kt",
+      "            MotionEvent.ACTION_CANCEL -> {\n"
+      "                isPressed = false\n",
+      "            MotionEvent.ACTION_CANCEL -> {\n"
+      "                qiDown = false\n"
+      "                isPressed = false\n")
+patch(KB + "GestureFrame.kt",
+      "    protected val qiDownY: Float get() = startY\n",
+      "    protected val qiDownY: Float get() = startY\n\n"
+      "    /** 一炁 rollover：别的键按下时调用；只结算仍按着、未长按 / 未横滑 / 非连发的这一下 */\n"
+      "    fun qiSettleRollover() {\n"
+      "        if (!qiDown || qiSettled || isLongPressed || slideActivated || isRepeatable) return\n"
+      "        longPressJob?.cancel()\n"
+      "        // 带双击动作的键不提前结算（会打乱双击判定），只保证不会误触发长按\n"
+      "        if (hasDouble || hasLazyDouble) return\n"
+      "        qiSettled = true\n"
+      "        isPressed = false\n"
+      "        dispatchBehavior(if (swipeTriggered) lastSwipeBehavior else KeyBehavior.CLICK, false)\n"
+      "    }\n")
+patch(KB + "KeyView.kt",
+      "        onPress = {\n"
+      "            if (keyboard.firstPressedKeyIndex == -1) keyboard.firstPressedKeyIndex = id\n",
+      "        onPress = {\n"
+      "            // 一炁 rollover：先结算其他仍按着的普通键，再处理本键（结算会把 firstPressedKeyIndex 复位）\n"
+      "            for (i in 0 until keyboardView.childCount) {\n"
+      "                (keyboardView.getChildAt(i) as? KeyView)?.takeIf { it !== this }?.qiRollover()\n"
+      "            }\n"
+      "            if (keyboard.firstPressedKeyIndex == -1) keyboard.firstPressedKeyIndex = id\n")
+patch(KB + "KeyView.kt",
+      "    fun setPressedState(pressed: Boolean) {\n",
+      "    /** 只结算普通键：Shift 等修饰键按住时仍可与其他键组合 */\n"
+      "    fun qiRollover() {\n"
+      "        if (key.click?.isModifierKey == true) return\n"
+      "        qiSettleRollover()\n"
+      "    }\n\n"
+      "    fun setPressedState(pressed: Boolean) {\n")
+# F12: 长按气泡选字直接走 listener，绕过了普通键 processKeyAction 里的 refreshModifier()，
+# 「单击 Shift → 长按气泡选字」后单次 Shift 会残留到下一个键。选出字符后同样清除单次 Shift；
+# refreshModifier 只复位未锁定的修饰键，锁定大写保留（同 iOS KeyboardView.commitPopupPick）。下拖取消没有选字，不清。
+patch(KB + "KeyView.kt",
+      "                        keyboardActionListener.onAction(\n"
+      "                            theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = action)),\n"
+      "                        )\n"
+      "                    }\n",
+      "                        keyboardActionListener.onAction(\n"
+      "                            theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = action)),\n"
+      "                        )\n"
+      "                        if (keyboard.refreshModifier()) keyboardView.invalidateAllKeys()\n"
+      "                    }\n")
+
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
     "app/src/main/res/values-zh-rCN/strings.xml": [

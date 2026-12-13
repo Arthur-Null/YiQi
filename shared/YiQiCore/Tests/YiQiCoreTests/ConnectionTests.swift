@@ -62,6 +62,37 @@ final class ConnectionTests: XCTestCase {
     private let key = QiKey(server: URL(string: "ws://127.0.0.1:1/v1/ws")!)
     private func pump(_ seconds: TimeInterval = 0.02) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
+    func testInviteSendFailureRestoresOriginalInviteUntilStoppedOrExpired() throws {
+        let sockets = Sockets()
+        let client = QiClipboardSync(clipboard: TestClipboard(), storage: TestStorage())
+        client.makeSocket = sockets.make
+        client.configure(key)
+        defer { client.disconnect() }
+        let first = sockets.all[0]
+        client.didOpen(first)
+        first.sendError = URLError(.networkConnectionLost)
+        let code = try XCTUnwrap(client.startInvite())
+        pump()
+        XCTAssertTrue(first.cancelled)
+        let second = try XCTUnwrap(sockets.all.last)
+        client.didOpen(second)
+        XCTAssertEqual(client.inviteCode, code)
+        XCTAssertEqual(second.sent.count, 1)
+        client.stopInvite()
+        client.reconnectNow()
+        let third = try XCTUnwrap(sockets.all.last)
+        client.didOpen(third)
+        XCTAssertTrue(third.sent.isEmpty)
+        client.inviteLifetime = 0.02
+        XCTAssertNotNil(client.startInvite())
+        pump(0.06)
+        XCTAssertNil(client.inviteCode)
+        XCTAssertEqual(third.sent.count, 2)
+        client.reconnectNow()
+        client.didOpen(try XCTUnwrap(sockets.all.last))
+        XCTAssertTrue(sockets.all.last!.sent.isEmpty)
+    }
+
     func testRemoteHandoffIsConsumedWithoutReadingBody() {
         let clipboard = TestClipboard(), storage = TestStorage(), sockets = Sockets()
         let client = QiClipboardSync(clipboard: clipboard, storage: storage)

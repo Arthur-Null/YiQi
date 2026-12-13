@@ -219,6 +219,8 @@ type Syncer struct {
 	status        Status
 	conn          *websocket.Conn
 	connCancel    context.CancelFunc
+	connCtx       context.Context
+	generation    uint64
 	inviteCode    string
 	inviteExpires time.Time
 	lastText      string
@@ -281,6 +283,8 @@ func (s *Syncer) setStatus(st Status) {
 
 func (s *Syncer) Configure(pairCode string) {
 	s.mu.Lock()
+	s.generation++
+	s.conn = nil
 	if s.connCancel != nil {
 		s.connCancel()
 	}
@@ -290,6 +294,9 @@ func (s *Syncer) Configure(pairCode string) {
 		s.hasKey = false
 		s.pending = nil
 	} else if srv, k, err := protocol.ParsePairCode(pairCode); err == nil {
+		if srv != s.server || k != s.key {
+			s.pending = nil
+		}
 		s.server = srv
 		s.key = k
 		s.hasKey = true
@@ -311,6 +318,8 @@ func (s *Syncer) Start(ctx context.Context) {
 		hasKey := s.hasKey
 		srv := s.server
 		k := s.key
+		s.generation++
+		gen := s.generation
 		s.mu.Unlock()
 
 		if !hasKey {
@@ -327,6 +336,11 @@ func (s *Syncer) Start(ctx context.Context) {
 		s.setStatus(StatusConnecting)
 		runCtx, cancel := context.WithCancel(ctx)
 		s.mu.Lock()
+		if gen != s.generation {
+			s.mu.Unlock()
+			cancel()
+			continue
+		}
 		s.connCancel = cancel
 		s.mu.Unlock()
 
@@ -369,15 +383,21 @@ func (s *Syncer) Start(ctx context.Context) {
 
 		conn.SetReadLimit(protocol.MaxFrame)
 		s.mu.Lock()
+		if gen != s.generation {
+			s.mu.Unlock()
+			cancel()
+			_ = conn.CloseNow()
+			continue
+		}
 		s.conn = conn
+		s.connCtx = runCtx
 		pend := s.pending
-		s.pending = nil
 		s.mu.Unlock()
 		s.setStatus(StatusConnected)
 		retry = time.Second
 
 		if pend != nil {
-			s.sendClip(runCtx, conn, k, *pend)
+			s.sendClip(runCtx, gen, conn, k, *pend)
 		}
 
 		go s.dictLoop(runCtx, conn, k)
@@ -464,6 +484,7 @@ func (s *Syncer) apply(clip protocol.Clip) {
 		return
 	}
 	s.lastTS = clip.TS
+	s.pending = nil
 	s.lastText = clip.Text
 	cb := s.Clipboard
 	onClip := s.OnClip
@@ -497,18 +518,18 @@ func (s *Syncer) OnLocalCopy(text string) {
 	}
 	conn := s.conn
 	k := s.key
-	connected := s.status == StatusConnected
-	if !connected || conn == nil {
-		s.pending = &clip
+	ctx, gen := s.connCtx, s.generation
+	s.pending = &clip
+	if conn == nil || ctx.Err() != nil {
 		s.mu.Unlock()
 		return
 	}
 	s.mu.Unlock()
 
-	go s.sendClip(context.Background(), conn, k, clip)
+	go s.sendClip(ctx, gen, conn, k, clip)
 }
 
-func (s *Syncer) sendClip(ctx context.Context, conn *websocket.Conn, k protocol.Key, clip protocol.Clip) {
+func (s *Syncer) sendClip(ctx context.Context, gen uint64, conn *websocket.Conn, k protocol.Key, clip protocol.Clip) {
 	f, err := k.Seal(clip)
 	if err != nil {
 		return
@@ -516,13 +537,27 @@ func (s *Syncer) sendClip(ctx context.Context, conn *websocket.Conn, k protocol.
 	b, _ := json.Marshal(f)
 	wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if err := conn.Write(wctx, websocket.MessageText, b); err != nil {
-		s.mu.Lock()
-		s.pending = &clip
-		if s.connCancel != nil {
-			s.connCancel()
+	err = conn.Write(wctx, websocket.MessageText, b)
+	s.finishClipSend(gen, conn, clip, err)
+}
+
+func (s *Syncer) finishClipSend(gen uint64, conn *websocket.Conn, clip protocol.Clip, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.generation || conn != s.conn {
+		return
+	}
+	if err == nil {
+		if s.pending != nil && s.pending.ID == clip.ID {
+			s.pending = nil
 		}
-		s.mu.Unlock()
+		return
+	}
+	if clip.TS >= s.lastTS && (s.pending == nil || clip.TS > s.pending.TS) {
+		s.pending = &clip
+	}
+	if s.connCancel != nil {
+		s.connCancel()
 	}
 }
 

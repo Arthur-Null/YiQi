@@ -198,6 +198,34 @@ class PatchTests(unittest.TestCase):
                 with self.assertRaises(ValueError): runtime.write_manifest(source)
                 with self.assertRaises(ValueError): runtime.validate_manifest(source)
 
+    def test_scheme_callback_and_response_path(self):
+        patch_text = (HERE / "yiqi.patch").read_text(encoding="utf-8")
+        def additions(path):
+            section = patch_text.split(f"+++ b/{path}\n", 1)[1].split("diff --git ", 1)[0]
+            return "\n".join(line[1:] for line in section.splitlines() if line.startswith("+"))
+
+        panel = additions("WeaselUI/WeaselPanel.cpp")
+        self.assertIn("m_ctx != m_octx || m_status.schema_id != m_oschema_id", panel)
+        self.assertIn("m_oschema_id = m_status.schema_id", panel)
+        self.assertIn("m_qiPressed && on_button", panel)
+        self.assertLess(panel.index("m_mouse_entry = false"), panel.index("_UICallback(&command"))
+        server = additions("WeaselServer/WeaselServerApp.cpp")
+        self.assertIn("m_ui.SetUICallBack", server)
+        self.assertIn("*sel == 0x7ffffffe", server)
+        self.assertIn("m_handler->SwitchActiveSchema()", server)
+        handler = additions("RimeWithWeasel/RimeWithWeasel.cpp")
+        self.assertIn("ipc_id = m_active_session", handler)
+        self.assertIn("SelectCandidateOnCurrentPage(0x7ffffffe, ipc_id)", handler)
+        self.assertIn("m_ui->Refresh()", handler)
+        self.assertIn("if (eat) _Respond(ipc_id, eat)", handler)
+        for api in ("CreateFileW", "WriteFile", "CloseHandle", "MoveFileExW"):
+            self.assertRegex(handler, rf"GetLastError\(\);\s+LOG\(ERROR\).*{api} failed: .*<< error")
+        ipc = additions("WeaselIPCServer/WeaselServerImpl.cpp")
+        self.assertIn("SelectCandidateOnCurrentPage(wParam, lParam, eat)", ipc)
+        tsf = additions("WeaselTSF/CandidateList.cpp")
+        self.assertRegex(tsf, r"(?s)index == 0x7ffffffe.*GetResponseData.*_UpdateUI.*return;.*SendInput")
+        self.assertIn("sizeof(INPUT)) != 2", tsf)
+
     def test_pinned_patch_and_drift(self):
         upstream = os.environ.get("WEASEL_SOURCE")
         if not upstream: self.skipTest("set WEASEL_SOURCE to a local Weasel checkout")
@@ -216,6 +244,11 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((source / "include/QiDesignTokens.h").is_file())
             self.assertTrue((source / "include/QiSchemeSwitch.h").is_file())
+            panel = (source / "WeaselUI/WeaselPanel.cpp").read_text(encoding="utf-8-sig")
+            self.assertIn("return MA_NOACTIVATE;", panel)
+            self.assertRegex(panel, r"m_oschema_id = m_status.schema_id;\s+RedrawWindow\(\);")
+            down = panel.split("WeaselPanel::OnLeftClickedDown(", 1)[1]
+            self.assertLess(down.index("if (m_qiPressed)"), down.index("if (m_style.click_to_capture)"))
             for rel in re.findall(r"^diff --git a/(\S+) b/\S+$", (HERE / "yiqi.patch").read_text(encoding="utf-8"), re.M):
                 if pathlib.Path(rel).suffix in [".cpp", ".h"]:
                     text = (source / rel).read_text(encoding="utf-8-sig")

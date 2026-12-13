@@ -1,17 +1,36 @@
 diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
-index 3f4e59d..fa79b1c 100644
+index 3f4e59d..e3eb000 100644
 --- a/RimeWithWeasel/RimeWithWeasel.cpp
 +++ b/RimeWithWeasel/RimeWithWeasel.cpp
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,7 @@
  ﻿#include "stdafx.h"
  #include <logging.h>
  #include <RimeWithWeasel.h>
-+#include <fstream>
 +#include <QiSchemeSwitch.h>
  #include <StringAlgorithm.hpp>
  #include <WeaselConstants.h>
  #include <WeaselUtility.h>
-@@ -358,7 +360,32 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
+@@ -351,14 +352,71 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
+   m_active_session = ipc_id;
+ }
+
+-void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
+-    size_t index,
+-    WeaselSessionId ipc_id) {
++void RimeWithWeaselHandler::SwitchActiveSchema() {
++  const auto ipc_id = m_active_session;
++  if (ipc_id && FindSession(ipc_id)) {
++    SelectCandidateOnCurrentPage(0x7ffffffe, ipc_id);
++    // _GetStatus updates UI::status() in place, so UI::Update may skip Refresh.
++    if (m_ui) m_ui->Refresh();
++  }
++}
++
++void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
++    size_t index,
++    WeaselSessionId ipc_id,
++    EatLine eat) {
+   DLOG(INFO) << "select candidate on current page, ipc_id = " << ipc_id
               << ", index = " << index;
    if (m_disabled)
      return;
@@ -22,13 +41,34 @@ index 3f4e59d..fa79b1c 100644
 +    const bool switched = QiSwitchSchema(rime_api, session, [&](const std::string& next) {
 +      const auto path = WeaselUserDataPath() / L"qi_schema.txt";
 +      const auto temp = WeaselUserDataPath() / L"qi_schema.panel.tmp";
-+      std::ofstream out(temp, std::ios::trunc);
-+      if (!out) return false;
-+      out << next << " panel-" << GetTickCount64() << "\n";
-+      out.close();
-+      if (!out) { DeleteFileW(temp.c_str()); return false; }
++      const auto data = next + " panel-" + std::to_string(GetTickCount64()) + "\n";
++      HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr,
++                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++      if (file == INVALID_HANDLE_VALUE) {
++        const DWORD error = GetLastError();
++        LOG(ERROR) << "YiQi qi_schema.txt CreateFileW failed: " << error;
++        return false;
++      }
++      DWORD written = 0;
++      const DWORD size = static_cast<DWORD>(data.size());
++      const BOOL ok = WriteFile(file, data.data(), size, &written, nullptr);
++      if (!ok || written != size) {
++        const DWORD error = ok ? ERROR_WRITE_FAULT : GetLastError();
++        LOG(ERROR) << "YiQi qi_schema.txt WriteFile failed: " << error;
++      }
++      const BOOL closed = CloseHandle(file);
++      if (!closed) {
++        const DWORD error = GetLastError();
++        LOG(ERROR) << "YiQi qi_schema.txt CloseHandle failed: " << error;
++      }
++      if (!ok || written != size || !closed) {
++        DeleteFileW(temp.c_str());
++        return false;
++      }
 +      if (!MoveFileExW(temp.c_str(), path.c_str(),
 +                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
++        const DWORD error = GetLastError();
++        LOG(ERROR) << "YiQi qi_schema.txt MoveFileExW failed: " << error;
 +        DeleteFileW(temp.c_str());
 +        return false;
 +      }
@@ -38,6 +78,7 @@ index 3f4e59d..fa79b1c 100644
 +    char schema[128] = {};
 +    if (rime_api->get_current_schema(session, schema, sizeof(schema)))
 +      _LoadSchemaSpecificSettings(ipc_id, schema);
++    if (eat) _Respond(ipc_id, eat);
 +    _UpdateUI(ipc_id);
 +    return;
 +  }
@@ -45,7 +86,7 @@ index 3f4e59d..fa79b1c 100644
  }
 
  bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
-@@ -555,7 +582,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
+@@ -555,7 +613,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
  }
 
  bool RimeWithWeaselHandler::_IsDeployerRunning() {
@@ -54,7 +95,7 @@ index 3f4e59d..fa79b1c 100644
    bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
    if (hMutex) {
      CloseHandle(hMutex);
-@@ -729,26 +756,26 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
+@@ -729,26 +787,26 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
        if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
          tips = L"Deploying RIME";
        else
@@ -86,7 +127,7 @@ index 3f4e59d..fa79b1c 100644
    } else if (m_message_type == "option") {
      status.type = SCHEMA;
      if (m_message_value == "!ascii_mode") {
-@@ -957,14 +984,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+@@ -957,14 +1015,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
 
  static inline COLORREF blend_colors(COLORREF fcolor, COLORREF bcolor) {
    // 提取各通道的值
@@ -279,7 +320,7 @@ index a578014..6aa4ecf 100644
      return 0;
    }
 diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
-index 11225c4..797f450 100644
+index 11225c4..7d39394 100644
 --- a/WeaselIPCServer/WeaselServerImpl.cpp
 +++ b/WeaselIPCServer/WeaselServerImpl.cpp
 @@ -140,14 +140,13 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
@@ -328,6 +369,23 @@ index 11225c4..797f450 100644
     */
    RECT rc;
    int hi_res = (wParam >> 31) & 0x01;
+@@ -327,8 +326,14 @@ DWORD ServerImpl::OnClearComposition(WEASEL_IPC_COMMAND uMsg,
+ DWORD ServerImpl::OnSelectCandidateOnCurrentPage(WEASEL_IPC_COMMAND uMsg,
+                                                  DWORD wParam,
+                                                  DWORD lParam) {
+-  if (m_pRequestHandler)
+-    m_pRequestHandler->SelectCandidateOnCurrentPage(wParam, lParam);
++  if (m_pRequestHandler) {
++    auto eat = [this](std::wstring& msg) {
++      *channel << msg;
++      return true;
++    };
++    m_pRequestHandler->SelectCandidateOnCurrentPage(wParam, lParam, eat);
++    return 1;
++  }
+   return 0;
+ }
+
 diff --git a/WeaselServer/WeaselServer.cpp b/WeaselServer/WeaselServer.cpp
 index b4cf8b2..91fa83a 100644
 --- a/WeaselServer/WeaselServer.cpp
@@ -402,10 +460,22 @@ index b4cf8b2..91fa83a 100644
      RegisterApplicationRestart(NULL, 0);
      nRet = app.Run();
 diff --git a/WeaselServer/WeaselServerApp.cpp b/WeaselServer/WeaselServerApp.cpp
-index e09c4c5..081e8f1 100644
+index e09c4c5..5c5e1c4 100644
 --- a/WeaselServer/WeaselServerApp.cpp
 +++ b/WeaselServer/WeaselServerApp.cpp
-@@ -13,34 +13,23 @@ WeaselServerApp::WeaselServerApp()
+@@ -5,7 +5,10 @@
+ WeaselServerApp::WeaselServerApp()
+     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
+       tray_icon(m_ui) {
+-  // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
++  m_ui.SetUICallBack([this](size_t* sel, size_t*, bool*, bool*) {
++    if (sel && *sel == 0x7ffffffe)
++      m_handler->SwitchActiveSchema();
++  });
+   m_server.SetRequestHandler(m_handler.get());
+   SetupMenuHandlers();
+ }
+@@ -13,34 +16,23 @@ WeaselServerApp::WeaselServerApp()
  WeaselServerApp::~WeaselServerApp() {}
 
  int WeaselServerApp::Run() {
@@ -446,7 +516,7 @@ index e09c4c5..081e8f1 100644
 
    return ret;
  }
-@@ -50,23 +39,23 @@ void WeaselServerApp::SetupMenuHandlers() {
+@@ -50,23 +42,23 @@ void WeaselServerApp::SetupMenuHandlers() {
    m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                            [this] { return m_server.Stop() == 0; });
    m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
@@ -1100,6 +1170,47 @@ index ed48aea..3810465 100644
    return (attr != INVALID_FILE_ATTRIBUTES &&
            !(attr & FILE_ATTRIBUTE_DIRECTORY));
  }
+diff --git a/WeaselTSF/CandidateList.cpp b/WeaselTSF/CandidateList.cpp
+index 7c1e850..3eecddd 100644
+--- a/WeaselTSF/CandidateList.cpp
++++ b/WeaselTSF/CandidateList.cpp
+@@ -2,6 +2,7 @@
+
+ #include "WeaselTSF.h"
+ #include "CandidateList.h"
++#include "ResponseParser.h"
+ #include <KeyEvent.h>
+ #include <math.h>
+
+@@ -379,7 +380,17 @@ void WeaselTSF::_DeleteCandidateList() {
+ }
+
+ void WeaselTSF::_SelectCandidateOnCurrentPage(size_t index) {
+-  m_client.SelectCandidateOnCurrentPage(index);
++  const bool selected = m_client.SelectCandidateOnCurrentPage(index);
++  if (index == 0x7ffffffe) {
++    // A scheme switch restores the raw composition and never commits text.
++    weasel::Context ctx;
++    weasel::ResponseParser parser(nullptr, &ctx, &_status, nullptr, &_cand->style());
++    if (selected && m_client.GetResponseData(std::ref(parser))) {
++      _UpdateLanguageBar(_status);
++      _UpdateUI(ctx, _status);
++    }
++    return;
++  }
+   // simulate a VK_SELECT presskey to get data back and DoEditSession
+   // the simulated keycode must be the one make TranslateKeycode Non-Zero return
+   // fix me: are there any better ways?
+@@ -388,7 +399,8 @@ void WeaselTSF::_SelectCandidateOnCurrentPage(size_t index) {
+   inputs[0].ki = {VK_SELECT, 0, 0, 0, 0};
+   inputs[1].type = INPUT_KEYBOARD;
+   inputs[1].ki = {VK_SELECT, 0, KEYEVENTF_KEYUP, 0, 0};
+-  ::SendInput(sizeof(inputs) / sizeof(INPUT), inputs, sizeof(INPUT));
++  if (::SendInput(2, inputs, sizeof(INPUT)) != 2 && _pEditSessionContext)
++    _UpdateComposition(_pEditSessionContext);
+ }
+
+ void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
 diff --git a/WeaselTSF/Globals.cpp b/WeaselTSF/Globals.cpp
 index c5d28b9..afc4fae 100644
 --- a/WeaselTSF/Globals.cpp
@@ -1346,7 +1457,7 @@ index 696d3cc..023e28a 100644
    /* UI */
    void _UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
 diff --git a/WeaselUI/WeaselPanel.cpp b/WeaselUI/WeaselPanel.cpp
-index 18964a0..7ce31f9 100644
+index 18964a0..9be2dbc 100644
 --- a/WeaselUI/WeaselPanel.cpp
 +++ b/WeaselUI/WeaselPanel.cpp
 @@ -1,4 +1,5 @@
@@ -1363,14 +1474,32 @@ index 18964a0..7ce31f9 100644
    SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
    ReleaseDC(dc);
-@@ -266,6 +268,17 @@ LRESULT WeaselPanel::OnLeftClickedUp(UINT uMsg,
+@@ -163,8 +165,9 @@ void WeaselPanel::Refresh() {
+     ReleaseDC(dc);
+     _ResizeWindow();
+     _RepositionWindow();
+-    if (m_ctx != m_octx) {
+-      m_octx = m_ctx;
++    if (m_ctx != m_octx || m_status.schema_id != m_oschema_id) {
++      m_octx = m_ctx;
++      m_oschema_id = m_status.schema_id;
+       RedrawWindow();
+     }
+   }
+@@ -266,6 +269,23 @@ LRESULT WeaselPanel::OnLeftClickedUp(UINT uMsg,
    point.x = GET_X_LPARAM(lParam);
    point.y = GET_Y_LPARAM(lParam);
 
-+  // C2: Use the same rectangle for drawing and click hit testing.
-+  if (m_candidateCount && _QiButtonRect().PtInRect(point)) {
++  // C2: Only a press and release inside the same button switches schemes.
++  const bool on_button = m_candidateCount && _QiButtonRect().PtInRect(point);
++  if (m_qiPressed || on_button) {
++    const bool clicked = m_qiPressed && on_button;
++    m_qiPressed = false;
++    m_mouse_entry = false;
 +    ::KillTimer(m_hWnd, AUTOREV_TIMER);
-+    if (_UICallback) {
++    bar_scale_ = 1.0;
++    ptimer = 0;
++    if (clicked && _UICallback) {
 +      size_t command = 0x7ffffffe;
 +      _UICallback(&command, NULL, NULL, NULL);
 +    }
@@ -1381,7 +1510,22 @@ index 18964a0..7ce31f9 100644
    ::KillTimer(m_hWnd, AUTOREV_TIMER);
    bar_scale_ = 1.0;
    ptimer = 0;
-@@ -987,6 +1000,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
+@@ -304,7 +324,13 @@ LRESULT WeaselPanel::OnLeftClickedDown(UINT uMsg,
+   point.x = GET_X_LPARAM(lParam);
+   point.y = GET_Y_LPARAM(lParam);
+
+-  // capture
++  m_qiPressed = m_candidateCount && _QiButtonRect().PtInRect(point);
++  if (m_qiPressed) {
++    bHandled = true;
++    return 0;
++  }
++
++  // capture
+   if (m_style.click_to_capture) {
+     CRect recth = m_layout->GetCandidateRect((int)m_ctx.cinfo.highlighted);
+     if (m_istorepos)
+@@ -987,6 +1013,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
      if ((!m_ctx.empty() && !m_style.inline_preedit) ||
          (m_style.inline_preedit && (m_candidateCount || !m_ctx.aux.empty()))) {
        CRect backrc = m_layout->GetContentRect();
@@ -1389,7 +1533,7 @@ index 18964a0..7ce31f9 100644
        _HighlightText(memDC, backrc, m_style.back_color, m_style.shadow_color,
                       DPI_SCALE(m_style.round_corner_ex), BackType::BACKGROUND,
                       IsToRoundStruct(), m_style.border_color);
-@@ -1021,6 +1035,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
+@@ -1021,6 +1048,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
      // draw candidates string
      if (m_candidateCount)
        drawn |= _DrawCandidates(memDC);
@@ -1397,7 +1541,7 @@ index 18964a0..7ce31f9 100644
      if (FAILED(pDWR->pRenderTarget->EndDraw())) {
        _InitFontRes(true);
        Refresh();
-@@ -1268,3 +1283,40 @@ void WeaselPanel::_TextOut(const CRect& rc,
+@@ -1268,3 +1296,40 @@ void WeaselPanel::_TextOut(const CRect& rc,
  #endif
    }
  }
@@ -1439,7 +1583,7 @@ index 18964a0..7ce31f9 100644
 +      static_cast<float>(rc.right), static_cast<float>(rc.bottom)), brush.Get());
 +}
 diff --git a/WeaselUI/WeaselPanel.h b/WeaselUI/WeaselPanel.h
-index 478e798..7ed6310 100644
+index 478e798..e40401c 100644
 --- a/WeaselUI/WeaselPanel.h
 +++ b/WeaselUI/WeaselPanel.h
 @@ -83,6 +83,8 @@ class WeaselPanel
@@ -1451,6 +1595,34 @@ index 478e798..7ed6310 100644
    void _RepositionWindow(const bool& adj = false);
    bool _DrawPreedit(const Text& text, CDCHandle dc, const CRect& rc);
    bool _DrawPreeditBack(const Text& text, CDCHandle dc, const CRect& rc);
+@@ -105,7 +107,9 @@ class WeaselPanel
+
+   weasel::Layout* m_layout;
+   weasel::Context& m_ctx;
+-  weasel::Context& m_octx;
++  weasel::Context& m_octx;
++  std::wstring m_oschema_id;
++  bool m_qiPressed = false;
+   weasel::Status& m_status;
+   weasel::UIStyle& m_style;
+   weasel::UIStyle& m_ostyle;
+diff --git a/include/RimeWithWeasel.h b/include/RimeWithWeasel.h
+index 6fb0a4c..5a854a8 100644
+--- a/include/RimeWithWeasel.h
++++ b/include/RimeWithWeasel.h
+@@ -46,8 +46,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+                                EatLine eat);
+   virtual void CommitComposition(WeaselSessionId ipc_id);
+   virtual void ClearComposition(WeaselSessionId ipc_id);
+-  virtual void SelectCandidateOnCurrentPage(size_t index,
+-                                            WeaselSessionId ipc_id);
++  virtual void SelectCandidateOnCurrentPage(size_t index,
++                                            WeaselSessionId ipc_id,
++                                            EatLine eat = {}) override;
++  void SwitchActiveSchema();
+   virtual bool HighlightCandidateOnCurrentPage(size_t index,
+                                                WeaselSessionId ipc_id,
+                                                EatLine eat);
 diff --git a/include/WeaselConstants.h b/include/WeaselConstants.h
 index 09625e4..3daf662 100644
 --- a/include/WeaselConstants.h
@@ -1468,7 +1640,7 @@ index 09625e4..3daf662 100644
  #define STRINGIZE(x) #x
  #define VERSION_STR(x) STRINGIZE(x)
 diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
-index 3065cb5..c6b665b 100644
+index 3065cb5..96f75c1 100644
 --- a/include/WeaselIPC.h
 +++ b/include/WeaselIPC.h
 @@ -6,8 +6,8 @@
@@ -1482,6 +1654,16 @@ index 3065cb5..c6b665b 100644
 
  #define WEASEL_IPC_METADATA_SIZE 1024
  #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
+@@ -65,7 +65,8 @@ struct RequestHandler {
+   }
+   virtual void CommitComposition(DWORD session_id) {}
+   virtual void ClearComposition(DWORD session_id) {}
+-  virtual void SelectCandidateOnCurrentPage(size_t index, DWORD session_id) {}
++  virtual void SelectCandidateOnCurrentPage(size_t index, DWORD session_id,
++                                            EatLine eat = {}) {}
+   virtual bool HighlightCandidateOnCurrentPage(size_t index,
+                                                DWORD session_id,
+                                                EatLine eat) {
 diff --git a/include/WeaselUtility.h b/include/WeaselUtility.h
 index 54f840f..ca83061 100755
 --- a/include/WeaselUtility.h

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"qi/sync/protocol"
 	"qi/sync/relay"
@@ -298,4 +301,53 @@ func TestDictSyncBetweenDevices(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatalf("words not merged: a=%v b=%v", a.words, b.words)
+}
+
+func TestStaleClipSendCannotCancelReplacementOrOverwritePending(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		<-conn.CloseRead(r.Context()).Done()
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dial := func() *websocket.Conn {
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	stale := dial()
+	_ = stale.CloseNow()
+	current := dial()
+	defer current.CloseNow()
+	key, err := protocol.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSyncer("local", nil)
+	s.generation, s.conn, s.connCtx, s.connCancel = 2, current, ctx, cancel
+	old := protocol.Clip{ID: "old", TS: 1, Text: "old"}
+	latest := protocol.Clip{ID: "latest", TS: 2, Text: "latest"}
+	s.pending = &latest
+	s.sendClip(ctx, 1, stale, key, old)
+	s.finishClipSend(1, current, old, context.Canceled)
+	s.finishClipSend(2, stale, old, context.Canceled)
+	if ctx.Err() != nil || s.pending != &latest {
+		t.Fatal("stale failure changed replacement")
+	}
+	s.finishClipSend(2, current, old, context.Canceled)
+	if ctx.Err() == nil || s.pending != &latest {
+		t.Fatal("current failure must cancel but preserve latest copy")
+	}
+	s.finishClipSend(2, current, latest, nil)
+	if s.pending != nil {
+		t.Fatal("successful retry left pending copy")
+	}
 }

@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     }
 
     let sync = QiClipboardSync()
+    private var inviteExpiry: DispatchWorkItem?
 
     init() {
         QiStore.prepareRimeData()
@@ -38,7 +39,10 @@ final class AppModel: ObservableObject {
     func onBecomeActive() {
         refreshKeyboardEnabled()
         scheme = QiStore.scheme
-        sync.reconnectNow()
+        // 回前台在挂起期间可能已过 5 分钟：先清掉过期邀请码，再复用健康连接。
+        // 不能 reconnectNow()——强拆 WebSocket 会让服务端销毁绑在旧连接上的邀请码，界面却仍显示它。
+        expireInviteIfNeeded()
+        sync.ensureConnected()
         sync.syncLocalPasteboardIfNeeded()
     }
 
@@ -89,11 +93,24 @@ final class AppModel: ObservableObject {
         inviteCode = code
         inviteDeadline = Date().addingTimeInterval(300)
         message = nil
+        inviteExpiry?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.expireInviteIfNeeded() }
+        inviteExpiry = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: w)
     }
 
     func stopInvite() {
+        inviteExpiry?.cancel()
+        inviteExpiry = nil
         sync.stopInvite()
         inviteCode = nil
+    }
+
+    /// 倒计时归零（或挂起期间已到期）即收回邀请码，界面不留过期死码。
+    private func expireInviteIfNeeded() {
+        guard inviteCode != nil, Date() >= inviteDeadline else { return }
+        stopInvite()
+        message = "临时密码已过期，如需添加设备请重新生成。"
     }
 
     func leave() {

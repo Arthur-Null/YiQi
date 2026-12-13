@@ -30,8 +30,14 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     private var lastPath: String?
     // Internal transport seam lets regression tests drive stale pongs and failed sends.
     var makeSocket: ((URLRequest) -> QiSocket)?
-    var probeTimeout: TimeInterval = 2
-    public private(set) var inviteCode: String?
+    var probeTimeout: TimeInterval = 8
+    var inviteLifetime: TimeInterval = 300
+    private var invite: (code: String, expiresAt: Date)?
+    private var inviteExpiry: DispatchWorkItem?
+    public var inviteCode: String? {
+        guard let invite, invite.expiresAt > Date() else { return nil }
+        return invite.code
+    }
     // C9: 用户词库同步；为空表示不同步词库
     public var dict: QiDictSync?
 
@@ -90,6 +96,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     }
 
     deinit {
+        inviteExpiry?.cancel()
         pathMonitor.cancel()
         pingWatchdog?.cancel()
         pingTimer?.invalidate()
@@ -106,7 +113,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         if self.key?.raw != key?.raw || self.key?.server != key?.server {
             pasteboardReadEpoch += 1
             pending = nil
-            inviteCode = nil
+            stopInvite()
         }
         self.key = key
         reconnectNow()
@@ -204,8 +211,10 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
 
     func didOpen(_ webSocketTask: QiSocket) {
         guard webSocketTask === task else { return }
+        let restoreInvite = inviteCode != nil
         status = .connected
         retry = 1
+        if restoreInvite, inviteCode != nil { sendFrame(QiFrame(t: "invite")) }
         if let p = pending { pending = nil; send(p) }
         dict?.connected { [weak self] text in self?.sendDict(text) }
     }
@@ -342,14 +351,20 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     public func startInvite() -> String? {
         guard task != nil, status == .connected else { return nil }
         let code = String(format: "%06d", Int.random(in: 0..<1_000_000))
-        inviteCode = code
+        inviteExpiry?.cancel()
+        invite = (code, Date().addingTimeInterval(inviteLifetime))
+        let expiry = DispatchWorkItem { [weak self] in self?.stopInvite() }
+        inviteExpiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + inviteLifetime, execute: expiry)
         sendFrame(QiFrame(t: "invite"))
         return code
     }
 
     public func stopInvite() {
-        guard inviteCode != nil else { return }
-        inviteCode = nil
+        guard invite != nil else { return }
+        inviteExpiry?.cancel()
+        inviteExpiry = nil
+        invite = nil
         sendFrame(QiFrame(t: "invite-end"))
     }
 
@@ -360,38 +375,33 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     }
 
     private func sendDict(_ text: Data) {
-        guard let key, let t = task, status == .connected, let d = try? key.sealDict(text),
-              let body = try? JSONEncoder().encode(QiFrame(t: "dict", d: d, f: deviceID)), body.count <= QiProtocolLimits.maxFrame,
-              let s = String(data: body, encoding: .utf8)
+        guard let key, let d = try? key.sealDict(text) else { return }
+        sendFrame(QiFrame(t: "dict", d: d, f: deviceID))
+    }
+
+    private func sendFrame(_ f: QiFrame, clipID: String? = nil) {
+        guard status == .connected, let t = task, let body = try? JSONEncoder().encode(f),
+              body.count <= QiProtocolLimits.maxFrame, let s = String(data: body, encoding: .utf8)
         else { return }
-        t.send(.string(s)) { _ in }
-    }
-
-    private func sendFrame(_ f: QiFrame) {
-        guard let t = task, let body = try? JSONEncoder().encode(f), body.count <= QiProtocolLimits.maxFrame,
-              let s = String(data: body, encoding: .utf8) else { return }
-        t.send(.string(s)) { _ in }
-    }
-
-    private func send(_ clip: QiClip) {
-        pending = clip
-        guard let key, let t = task, status == .connected,
-              let d = try? key.seal(clip),
-              let body = try? JSONEncoder().encode(QiFrame(t: "clip", d: d)), body.count <= QiProtocolLimits.maxFrame,
-              let s = String(data: body, encoding: .utf8)
-        else {
-            if key != nil, status == .offline { ensureConnected() }
-            return
-        }
         let gen = generation
         t.send(.string(s)) { [weak self, weak t] err in
             DispatchQueue.main.async {
                 guard let self, let t, gen == self.generation, self.task === t else { return }
                 if err != nil { self.drop(immediateRetry: true) }
-                else if self.pending?.id == clip.id { self.pending = nil }
+                else if let clipID, self.pending?.id == clipID { self.pending = nil }
             }
         }
     }
+
+    private func send(_ clip: QiClip) {
+        pending = clip
+        guard let key, status == .connected, let d = try? key.seal(clip) else {
+            if key != nil, status == .offline { ensureConnected() }
+            return
+        }
+        sendFrame(QiFrame(t: "clip", d: d), clipID: clip.id)
+    }
+
 }
 
 
