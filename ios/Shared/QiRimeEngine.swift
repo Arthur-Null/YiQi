@@ -36,6 +36,8 @@ final class QiRimeEngine {
     }
 
     func startIfNeeded() {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard !started else {
             ensureSession()
             return
@@ -46,6 +48,8 @@ final class QiRimeEngine {
     }
 
     func start(sharedURL: URL, userURL: URL) {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard !started else {
             ensureSession()
             return
@@ -53,6 +57,14 @@ final class QiRimeEngine {
         let prebuiltURL = sharedURL.appendingPathComponent("build")
         let stagingURL = userURL.appendingPathComponent("build")
         try? FileManager.default.createDirectory(at: stagingURL, withIntermediateDirectories: true)
+
+        // 预编译词库会跳过首次部署。先提供安装 ID，让 librime 首次同步就从
+        // installation.yaml 推导出用户目录下的 sync/，避免使用进程相对路径。
+        let installation = userURL.appendingPathComponent("installation.yaml")
+        if !FileManager.default.fileExists(atPath: installation.path) {
+            let yaml = "installation_id: \(UUID().uuidString.lowercased())\n"
+            try? Data(yaml.utf8).write(to: installation, options: .withoutOverwriting)
+        }
 
         var traits = RimeTraits()
         traits.data_size = Int32(MemoryLayout<RimeTraits>.size - MemoryLayout<Int32>.size)
@@ -97,18 +109,39 @@ final class QiRimeEngine {
     // C9: 请 Rime 做一次「同步用户资料」：导出本机词库快照，并合并 sync/ 下其他设备的快照。
     // 正在输入时不做（会重启引擎）；返回 false 表示稍后再试。
     func syncUserData() -> Bool {
-        guard started, !snapshot().isComposing else { return false }
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
+        guard FileManager.default.fileExists(atPath: QiStore.rimeUserDir.appendingPathComponent("rime_frost.userdb").path),
+              started, session != 0, api.pointee.find_session(session) != 0,
+              api.pointee.is_maintenance_mode() == 0 else { return false }
+        var status = RimeStatus()
+        status.data_size = Int32(MemoryLayout<RimeStatus>.size - MemoryLayout<Int32>.size)
+        guard api.pointee.get_status(session, &status) != 0 else { return false }
+        let composing = status.is_composing != 0
+        _ = api.pointee.free_status(&status)
+        guard !composing, api.pointee.get_input(session)?.pointee == 0,
+              !QiEngineAccess.visibility.withLock({ QiEngineAccess.visible }) else { return false }
         _ = api.pointee.destroy_session(session)
         api.pointee.finalize()
         started = false
         session = 0
         api.pointee.deployer_initialize(nil)
+        // sync_user_data 仅确认启动。join 后才能读取 librime 工作线程给出的最终结果。
+        let result = MaintenanceResult()
+        api.pointee.set_notification_handler({ context, _, type, value in
+            guard let context, let type, let value, String(cString: type) == "deploy" else { return }
+            let result = Unmanaged<MaintenanceResult>.fromOpaque(context).takeUnretainedValue()
+            result.success = String(cString: value) == "success"
+        }, Unmanaged.passUnretained(result).toOpaque())
         let ok = api.pointee.sync_user_data() != 0
         api.pointee.join_maintenance_thread()
+        api.pointee.set_notification_handler(nil, nil)
         api.pointee.finalize()
         startIfNeeded()
-        return ok
+        return ok && result.success
     }
+
+    private final class MaintenanceResult { var success = false }
 
     private func ensureSession() {
         if session == 0 || api.pointee.find_session(session) == 0 {
@@ -117,6 +150,8 @@ final class QiRimeEngine {
     }
 
     func syncSchemaFromStore() {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard started else { return }
         ensureSession()
         let want = QiStore.scheme
@@ -126,6 +161,8 @@ final class QiRimeEngine {
     }
 
     func currentSchema() -> QiScheme {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard started, session != 0 else { return QiStore.scheme }
         var status = RimeStatus()
         status.data_size = Int32(MemoryLayout<RimeStatus>.size - MemoryLayout<Int32>.size)
@@ -138,12 +175,16 @@ final class QiRimeEngine {
     }
 
     var asciiMode: Bool {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard started, session != 0 else { return false }
         return api.pointee.get_option(session, "ascii_mode") != 0
     }
 
     @discardableResult
     func toggleAsciiMode() -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         resetCandidatePaging()
         api.pointee.set_option(session, "ascii_mode", asciiMode ? 0 : 1)
@@ -153,6 +194,8 @@ final class QiRimeEngine {
     // C2: 切换小鹤双拼 / 全拼，保留正在输入的拼音按新方式重新解读。
     @discardableResult
     func switchScheme(_ target: QiScheme) -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         resetCandidatePaging()
         QiStore.requestScheme(target)
@@ -165,6 +208,8 @@ final class QiRimeEngine {
     }
 
     func processKey(code: Int32, mask: Int32 = 0) -> (handled: Bool, snapshot: QiRimeSnapshot) {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         resetCandidatePaging()
         let handled = api.pointee.process_key(session, code, mask) != 0
@@ -173,6 +218,8 @@ final class QiRimeEngine {
     }
 
     func selectCandidate(at index: Int) -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         // select_candidate 用全局索引；分页续读时 Rime 已备好这些候选，选第 74 位也能准确上屏
         _ = api.pointee.select_candidate(session, index)
@@ -182,6 +229,8 @@ final class QiRimeEngine {
     }
 
     func commitComposition() -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         resetCandidatePaging()
         _ = api.pointee.commit_composition(session)
@@ -190,6 +239,8 @@ final class QiRimeEngine {
     }
 
     func clearComposition() -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         startIfNeeded()
         resetCandidatePaging()
         api.pointee.clear_composition(session)
@@ -198,6 +249,8 @@ final class QiRimeEngine {
 
     /// 在当前组合串上多读一批候选（默认 60 项），已显示的候选与索引保持不变。
     func loadMoreCandidates(batchSize: Int = 60) -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard started, session != 0 else { return snapshot() }
         if pagedKey == currentPagingKey() {
             candidateLimit += max(1, batchSize)
@@ -226,6 +279,8 @@ final class QiRimeEngine {
     }
 
     func snapshot(committed: String = "") -> QiRimeSnapshot {
+        QiEngineAccess.engine.lock()
+        defer { QiEngineAccess.engine.unlock() }
         guard started, session != 0 else {
             return QiRimeSnapshot(committed: committed, preedit: "", candidates: [],
                                   highlightedIndex: 0, isComposing: false,

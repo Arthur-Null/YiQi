@@ -81,7 +81,10 @@ final class ClipboardSync: YiQiCore.QiClipboardSync, @unchecked Sendable {
             self?.syncLocalPasteboardIfNeeded()
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-            object: nil, queue: .main) { [weak self] _ in self?.reconnectNow() }
+            object: nil, queue: .main) { [weak self] _ in
+            self?.reconnectNow()
+            self?.dict?.syncNow()
+        }
     }
     deinit {
         pollTimer?.invalidate()

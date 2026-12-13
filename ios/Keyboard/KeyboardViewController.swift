@@ -23,6 +23,8 @@ final class KeyboardViewController: UIInputViewController {
         isComposing: false, schema: .flypy, asciiMode: false
     )
     private var clipSuggestion: String?
+    // 本控制器置过「键盘可见」且尚未在 viewWillDisappear 撤销；deinit 兜底只在它为 true 时生效
+    private var markedVisible = false
     private var dismissedClipTS: Int64 = 0
     // C3: 键盘开着时轮询剪贴板 changeCount（只比对计数，不读正文），有新复制立即推送
     private var pasteboardTimer: Timer?
@@ -72,6 +74,9 @@ final class KeyboardViewController: UIInputViewController {
         Self.activeController = self
         Self.disconnectGrace?.invalidate()
         Self.disconnectGrace = nil
+        // C9: 键盘显示期间不自动跑 Rime 全局维护（会卡输入）；到点的维护顺延到收起后
+        sync.dict?.setKeyboardVisible(true)
+        markedVisible = true
         // 远端剪贴板到达即刷新当前键盘的候选栏气泡与剪贴板面板（面板读 QiStore.latestClip，已由同步层写入）
         Self.clipOwner = self
         sync.onIncomingClip = { [weak self] clip in
@@ -99,9 +104,16 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopPasteboardWatch()
+        markedVisible = false
         // 新控制器已接管时（它的 viewWillAppear 可能先于本控制器的 viewWillDisappear），不安排断开
         guard Self.activeController === self else { return }
         Self.activeController = nil
+        // C9: 收起后在 5 秒宽限期内补做顺延的词库维护；推到下一轮 runloop，不拖慢收起动画，
+        // 期间新控制器已接管（键盘又弹出）则不通知
+        DispatchQueue.main.async {
+            guard KeyboardViewController.activeController == nil else { return }
+            KeyboardViewController.sharedSync.dict?.setKeyboardVisible(false)
+        }
         // 不立即断开：宽限期内键盘重新出现（切输入框、短切 App）就沿用原连接
         Self.disconnectGrace?.invalidate()
         Self.disconnectGrace = Timer.scheduledTimer(withTimeInterval: Self.disconnectGraceInterval, repeats: false) { _ in
@@ -117,6 +129,9 @@ final class KeyboardViewController: UIInputViewController {
         if let o = pasteboardObserver { NotificationCenter.default.removeObserver(o) }
         // 回调仍绑定在本控制器（弱引用已随释放清空）时解绑；已被新控制器接管则不动
         if Self.clipOwner == nil { Self.sharedSync.onIncomingClip = nil }
+        // 兜底：未经 viewWillDisappear 就被释放时也要解除「键盘可见」（置 false 会触发一次维护，正常收起已做过则不重复）。
+        // 释放时自身的弱引用已清空，activeController 为 nil 即说明没有新控制器接管
+        if markedVisible, Self.activeController == nil { Self.sharedSync.dict?.setKeyboardVisible(false) }
     }
 
     private func startPasteboardWatch() {

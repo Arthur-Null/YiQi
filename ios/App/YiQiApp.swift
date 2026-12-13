@@ -30,7 +30,9 @@ final class AppModel: ObservableObject {
         QiStore.prepareRimeData()
         refreshKeyboardEnabled()
         sync.onStatus = { [weak self] s in self?.status = s }
-        sync.configure(pairCode.flatMap(QiKey.init(pairCode:)))
+        let key = pairCode.flatMap(QiKey.init(pairCode:))
+        attachDict(key)
+        sync.configure(key)
         checkUpdate()
     }
 
@@ -57,6 +59,8 @@ final class AppModel: ObservableObject {
     }
 
     private func save(_ k: QiKey) {
+        // 换组才换实例；同组重存时 configure 只探活不重连，换掉会让新实例收不到 connected
+        if QiStore.pairCode != k.pairCode { attachDict(k) }
         QiStore.pairCode = k.pairCode
         pairCode = QiStore.pairCode
         codeInput = ""
@@ -118,6 +122,14 @@ final class AppModel: ObservableObject {
         QiStore.pairCode = nil
         pairCode = nil
         sync.configure(nil)
+        attachDict(nil)
+    }
+
+    /// C9: 主 App 的词库同步只收发快照（transfer-only）：下载远端快照落盘、上传扩展已导出的本机快照。
+    /// 绝不调 Rime 同步——App 与键盘扩展同时打开 LevelDB 会损坏用户词库；合并由键盘扩展完成。
+    /// 换组 / 退组时换掉实例，旧组的计时器与上传指纹随旧实例释放，不串到新组。
+    private func attachDict(_ key: QiKey?) {
+        sync.dict = key == nil ? nil : QiDictSync(trigger: nil)
     }
 
     func checkUpdate(manual: Bool = false) {

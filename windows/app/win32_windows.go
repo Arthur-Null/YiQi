@@ -555,3 +555,19 @@ func clipboardSeq() uint32 {
 	r, _, _ := procGetClipboardSeqNum.Call()
 	return uint32(r)
 }
+
+var (
+	procGetLastInputInfo = user32.NewProc("GetLastInputInfo")
+	procGetTickCount     = kernel32.NewProc("GetTickCount")
+)
+
+func sessionIdle() bool {
+	var info struct{ size, last uint32 }
+	info.size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := procGetLastInputInfo.Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return false
+	}
+	now, _, _ := procGetTickCount.Call()
+	return uint32(now-uintptr(info.last)) >= 15000
+}

@@ -40,13 +40,28 @@ enum Rime {
     // C2: 旧版把词库与配置复制进了用户目录，现在它们随输入法本体提供；
     // 删除用户目录里这些旧副本（用户改过的保留），之后重新部署，只做一次。
     static func cleanUpLegacyData() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let marker = Store.dir.appendingPathComponent("rime-cleaned-\(version)")
-        if FileManager.default.fileExists(atPath: marker.path) { return }
-        cleanUp(userDir: userDir, shared: sharedDir)
-        ensureUserCopies()
-        deploy()
-        FileManager.default.createFile(atPath: marker.path, contents: nil)
+        if !FileManager.default.fileExists(atPath: marker.path) {
+            cleanUp(userDir: userDir, shared: sharedDir)
+            ensureUserCopies()
+            FileManager.default.createFile(atPath: marker.path, contents: nil)
+        }
+        checkDeployment()
+    }
+
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static var deployed: URL { Store.dir.appendingPathComponent("rime-deployed-\(version)") }
+    private static var request: URL { Store.dir.appendingPathComponent("rime-request-\(version)") }
+    private static var lastRequest = Date.distantPast
+
+    static func checkDeployment() {
+        guard !FileManager.default.fileExists(atPath: deployed.path) else { return }
+        if let generation = try? String(contentsOf: request, encoding: .utf8),
+           let record = MaintenanceRecord.read("deploy", in: userDir, generation: generation), record.result {
+            try? Data(generation.utf8).write(to: deployed, options: .atomic)
+            return
+        }
+        if Date().timeIntervalSince(lastRequest) >= 120 && inputSourceEnabled { deploy() }
     }
 
     // C1: 输入法附带的脚本插件只在用户目录里找这些数据文件（农历），补一份过去
@@ -89,7 +104,13 @@ enum Rime {
         guard FileManager.default.isExecutableFile(atPath: squirrel) else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: squirrel)
-        p.arguments = ["--reload"]
+        let generation = UUID().uuidString
+        lastRequest = Date()
+        do {
+            try Data(generation.utf8).write(to: request, options: .atomic)
+            try? FileManager.default.removeItem(at: deployed)
+        } catch { return }
+        p.arguments = ["--reload", generation]
         try? p.run()
     }
 

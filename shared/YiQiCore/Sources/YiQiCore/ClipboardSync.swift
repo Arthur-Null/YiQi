@@ -39,7 +39,13 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         return invite.code
     }
     // C9: 用户词库同步；为空表示不同步词库
-    public var dict: QiDictSync?
+    public var dict: QiDictSync? {
+        didSet {
+            oldValue?.disconnected()
+            dict?.configure(group: key?.verifier, deviceID: deviceID)
+            if status == .connected { connectDictionary() }
+        }
+    }
 
     private let clipboard: QiClipboardAdapter
     private let storage: QiSyncStorage
@@ -115,6 +121,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
             pending = nil
             stopInvite()
         }
+        dict?.configure(group: key?.verifier, deviceID: deviceID)
         self.key = key
         reconnectNow()
     }
@@ -216,7 +223,14 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         retry = 1
         if restoreInvite, inviteCode != nil { sendFrame(QiFrame(t: "invite")) }
         if let p = pending { pending = nil; send(p) }
-        dict?.connected { [weak self] text in self?.sendDict(text) }
+        connectDictionary()
+    }
+
+    private func connectDictionary() {
+        dict?.connectedWithResult { [weak self] text, completion in
+            guard let self, let key = self.key, let d = try? key.sealDict(text) else { completion(false); return }
+            self.sendFrame(QiFrame(t: "dict", d: d, f: self.deviceID), completion: completion)
+        }
     }
 
     fileprivate func didComplete(_ t: URLSessionTask) {
@@ -374,19 +388,15 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         sendFrame(QiFrame(t: "join-ok", d: reply, j: id))
     }
 
-    private func sendDict(_ text: Data) {
-        guard let key, let d = try? key.sealDict(text) else { return }
-        sendFrame(QiFrame(t: "dict", d: d, f: deviceID))
-    }
-
-    private func sendFrame(_ f: QiFrame, clipID: String? = nil) {
+    private func sendFrame(_ f: QiFrame, clipID: String? = nil, completion: ((Bool) -> Void)? = nil) {
         guard status == .connected, let t = task, let body = try? JSONEncoder().encode(f),
               body.count <= QiProtocolLimits.maxFrame, let s = String(data: body, encoding: .utf8)
-        else { return }
+        else { completion?(false); return }
         let gen = generation
         t.send(.string(s)) { [weak self, weak t] err in
             DispatchQueue.main.async {
                 guard let self, let t, gen == self.generation, self.task === t else { return }
+                completion?(err == nil)
                 if err != nil { self.drop(immediateRetry: true) }
                 else if let clipID, self.pending?.id == clipID { self.pending = nil }
             }

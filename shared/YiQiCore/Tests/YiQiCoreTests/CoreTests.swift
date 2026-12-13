@@ -148,12 +148,15 @@ final class CoreTests: XCTestCase {
         var published: [Data] = []
         sync.connected { published.append($0) }
         sync.syncNow()
+        drain(sync)
         XCTAssertEqual(triggered, 1); XCTAssertTrue(published.isEmpty)
         idle = true; sync.syncNow()
+        drain(sync)
         XCTAssertEqual(published, [payload])
         sync.receive(from: "../escape", text: payload)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escape").path))
         sync.receive(from: "other_device", text: payload)
+        drain(sync)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("sync/other_device/\(QiDictSync.file)")), payload)
         sync.disconnected()
     }

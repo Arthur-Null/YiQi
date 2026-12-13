@@ -210,3 +210,110 @@ patch(p, '''      if let index, index >= 0 && index < candidates.count {
     case .leftMouseUp:''')
 patch(p, "  var inputController: SquirrelInputController?\n",
       "  var inputController: SquirrelInputController?\n  var qiPressed = false\n")
+
+# C9: 所有 IMK 控制器共享一个 librime。同步和部署都可能销毁全部会话。
+patch(m, '.init("YiQiReloadNotification"), object: nil',
+      '.init("YiQiReloadNotification"), object: args.count > 2 ? args[2] : nil')
+patch(c, '  private var session: RimeSessionId = 0', '''  private var session: RimeSessionId = 0
+  static let qiControllers = NSHashTable<SquirrelInputController>.weakObjects()
+
+  var qiSessionIdle: Bool {
+    guard session != 0, rimeAPI.find_session(session) else { return true }
+    var status = RimeStatus_stdbool.rimeStructInit()
+    guard rimeAPI.get_status(session, &status) else { return false }
+    defer { _ = rimeAPI.free_status(&status) }
+    return !status.is_composing && rimeAPI.get_input(session)?.pointee == 0
+  }''')
+patch(c, '  func createSession() {', '''  func createSession() {
+    Self.qiControllers.add(self)''')
+patch(d, 'queue: nil, using: rimeNeeds', 'queue: .main, using: rimeNeeds', count=2)
+patch(d, 'func rimeNeedsReload(_: Notification)', 'func rimeNeedsReload(_ note: Notification)')
+patch(d, 'func rimeNeedsSync(_: Notification)', 'func rimeNeedsSync(_ note: Notification)')
+patch(d, '    self.deploy()', '    self.deploy(note.object as? String ?? UUID().uuidString)')
+patch(d, '    self.syncUserData()', '    self.syncUserData(note.object as? String ?? UUID().uuidString)')
+patch(d, '  if messageType == "deploy" {', '''  if messageType == "deploy" {
+    // join_maintenance_thread 建立结果可见性。自动维护不弹出系统通知。
+    if delegate.qiMaintaining {
+      delegate.qiSuccess = messageValue == "success"
+      return
+    }''')
+cut(d, "  func deploy() {", "  func openLogFolder() {")
+patch(d, "  func openLogFolder() {", r'''  private var pendingSync: String?
+  private var pendingDeploy: String?
+  private var retryScheduled = false
+  private var idleAfter = 0.0
+  fileprivate var qiMaintaining = false
+  fileprivate var qiSuccess = false
+
+  func deploy(_ generation: String = UUID().uuidString) {
+    pendingDeploy = generation
+    checkMaintenance()
+  }
+
+  func syncUserData(_ generation: String = UUID().uuidString) {
+    pendingSync = generation
+    checkMaintenance()
+  }
+
+  private func retryMaintenance() {
+    guard !retryScheduled else { return }
+    retryScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      self?.retryScheduled = false
+      self?.checkMaintenance()
+    }
+  }
+
+  private func checkMaintenance() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard !qiMaintaining, pendingDeploy != nil || pendingSync != nil else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard !rimeAPI.is_maintenance_mode(),
+          SquirrelInputController.qiControllers.allObjects.allSatisfy({ $0.qiSessionIdle }) else {
+      idleAfter = now + 15
+      retryMaintenance()
+      return
+    }
+    let events: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDown,
+                                .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel]
+    guard now >= idleAfter, events.allSatisfy({
+      let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+      return seconds.isFinite && seconds >= 15 && seconds < Double.greatestFiniteMagnitude
+    }) else {
+      retryMaintenance()
+      return
+    }
+    // 复查和启动在同一主线程调用栈内完成，不让新按键插入清会话之前。
+    rimeAPI.join_maintenance_thread()
+    qiMaintaining = true
+    qiSuccess = false
+    let deploying = pendingDeploy != nil
+    let generation: String
+    let started: Bool
+    if let deploy = pendingDeploy {
+      generation = deploy
+      pendingDeploy = nil
+      shutdownRime()
+      rimeAPI.initialize(nil)
+      started = rimeAPI.start_maintenance(true)
+    } else {
+      generation = pendingSync!
+      pendingSync = nil
+      started = rimeAPI.sync_user_data()
+    }
+    rimeAPI.join_maintenance_thread()
+    var result = started && qiSuccess
+    if deploying {
+      result = rimeAPI.deploy_config_file("squirrel.yaml", "config_version") && result
+      loadSettings()
+    }
+    qiMaintaining = false
+    let kind = deploying ? "deploy" : "sync"
+    let file = SquirrelApp.userDir.appending(component: ".yiqi-\(kind)-result.json")
+    let record: [String: Any] = ["generation": generation, "result": result,
+                                 "timestamp": Date().timeIntervalSince1970]
+    try? JSONSerialization.data(withJSONObject: record).write(to: file, options: .atomic)
+    if pendingSync != nil || pendingDeploy != nil { retryMaintenance() }
+  }
+
+  func openLogFolder() {''')

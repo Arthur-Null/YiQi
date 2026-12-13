@@ -26,6 +26,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import splitties.systemservices.clipboardManager
+import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -142,8 +143,13 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
 
     // C9: 用户词库同步：借用 Rime 自带的「同步用户资料」导出本机快照、合并其他设备的快照
     private var dictJob: Job? = null
-    private val dictKick = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    private var dictSent: Int? = null
+    private lateinit var checkpoint: File
+
+    private fun bindDictionary(k: QiKey?) {
+        val group = if (k == null) "" else "${k.verifier}@${k.server}"
+        val worker = QiDict.bind(checkpoint, group)
+        launch { worker.run() }
+    }
 
     private val deviceId: String by lazy {
         prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
@@ -163,6 +169,8 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         }
         prefs = ctx.getSharedPreferences("qi_sync", Context.MODE_PRIVATE)
         key = pairCode?.let { QiKey.parse(it) }
+        checkpoint = File(ctx.noBackupFilesDir, "qi-dict.properties")
+        if (key != null || checkpoint.exists()) bindDictionary(key)
         connect()
         // One process-wide registration; missing permission/older platforms keep ping retries.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) runCatching {
@@ -191,7 +199,10 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
 
     @Synchronized
     fun save(k: QiKey) {
-        if (key?.pairCode != k.pairCode) stopInvite()
+        if (key?.pairCode != k.pairCode) {
+            stopInvite()
+            bindDictionary(k)
+        }
         prefs.edit().putString("pair_code", k.pairCode).apply()
         key = k
         retryDelay = 1000L
@@ -203,6 +214,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         stopInvite()
         prefs.edit().remove("pair_code").apply()
         key = null
+        bindDictionary(null)
         connect()
     }
 
@@ -359,7 +371,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         if (f.optString("t") == "dict") {
             val from = f.optString("f")
             if (from != deviceId && QiDict.valid(from)) {
-                if (QiDict.store(from, k.openDict(f.getString("d")))) dictKick.trySend(Unit)
+                QiDict.store(from, k.openDict(f.getString("d")))
             }
             return
         }
@@ -401,26 +413,41 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
 
     private fun startDict(gen: Int) {
         dictJob?.cancel()
+        val worker = QiDict.current ?: return
+        val k = key ?: return
         dictJob = launch {
             delay(5_000)
-            var first = true
-            while (gen == generation) {
-                if (!first) {
-                    kotlinx.coroutines.withTimeoutOrNull(30 * 60_000L) {
-                        dictKick.receive()
-                    }
+            launch {
+                while (gen == generation) {
+                    worker.requestCheck()
+                    delay(30 * 60_000L)
                 }
-                first = false
-                if (runCatching { QiDict.sync() }.isFailure || gen != generation) continue
-                val text = QiDict.ownSnapshot() ?: continue
-                val fp = QiDict.fingerprint(text)
-                if (fp != dictSent && gen == generation) {
-                    val sealed = runCatching { key?.sealDict(text) }.getOrNull() ?: continue
-                    val frame = JSONObject().put("t", "dict").put("f", deviceId).put("d", sealed)
-                    synchronized(this@QiSync) {
+            }
+            worker.uploads.trySend(Unit)
+            for (signal in worker.uploads) {
+                if (gen != generation) return@launch
+                try {
+                    val upload = worker.export() ?: continue
+                    val frame = JSONObject().put("t", "dict").put("f", deviceId)
+                        .put("d", k.sealDict(upload.bytes)).toString()
+                    val ws = synchronized(this@QiSync) {
                         if (gen != generation) return@launch
-                        if (socket?.send(frame.toString()) == true) dictSent = fp else retry(gen)
+                        val current = socket
+                        if (current == null || !current.send(frame)) {
+                            retry(gen)
+                            return@launch
+                        }
+                        current
                     }
+                    // OkHttp send() only enqueues. A disconnect before drain
+                    // leaves the exported snapshot eligible for retransmission.
+                    while (ws.queueSize() > 0 && gen == generation) delay(100)
+                    if (gen == generation) worker.uploaded(upload.fingerprint)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    delay(30_000)
+                    worker.uploads.trySend(Unit)
                 }
             }
         }

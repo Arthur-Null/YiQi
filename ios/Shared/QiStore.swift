@@ -98,8 +98,12 @@ enum QiStore {
         if let s = try? String(contentsOf: f, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            !s.isEmpty { return s }
         let id = UUID().uuidString
-        try? id.write(to: f, atomically: true, encoding: .utf8)
-        return id
+        // App 与扩展可能同时首次启动，原子发布同一份设备标识。
+        let temp = f.deletingLastPathComponent().appendingPathComponent(".device-\(id)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try? Data(id.utf8).write(to: temp)
+        try? FileManager.default.linkItem(at: temp, to: f)
+        return (try? String(contentsOf: f, encoding: .utf8)) ?? id
     }
 
     // C2: 读写当前输入方式（与 qi_switch.lua 共用 qi_schema.txt）。

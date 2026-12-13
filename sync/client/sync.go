@@ -227,7 +227,6 @@ type Syncer struct {
 	lastTS        int64
 	pending       *protocol.Clip
 	reconf        chan struct{}
-	dictKick      chan struct{}
 }
 
 func NewSyncer(deviceID string, cb Clipboard) *Syncer {
@@ -236,7 +235,6 @@ func NewSyncer(deviceID string, cb Clipboard) *Syncer {
 		Clipboard: cb,
 		status:    StatusUnpaired,
 		reconf:    make(chan struct{}, 1),
-		dictKick:  make(chan struct{}, 1),
 	}
 }
 
@@ -313,6 +311,8 @@ func (s *Syncer) Configure(pairCode string) {
 
 func (s *Syncer) Start(ctx context.Context) {
 	retry := time.Second
+	var dict *dictSession
+	var dictKey protocol.Key
 	for {
 		s.mu.Lock()
 		hasKey := s.hasKey
@@ -344,6 +344,10 @@ func (s *Syncer) Start(ctx context.Context) {
 		s.connCancel = cancel
 		s.mu.Unlock()
 
+		// 离线换组也要隔离旧快照，重复拨号失败时复用本次对账。
+		if s.Dict != nil && (dict == nil || dictKey != k || len(dict.dirs) != len(s.Dict.Dirs)) {
+			dict, dictKey = s.openDict(k), k
+		}
 		dialCtx, dialCancel := context.WithTimeout(runCtx, 20*time.Second)
 		opts := &websocket.DialOptions{
 			HTTPHeader: http.Header{"Authorization": {"Bearer " + k.AuthToken()}},
@@ -400,7 +404,11 @@ func (s *Syncer) Start(ctx context.Context) {
 			s.sendClip(runCtx, gen, conn, k, *pend)
 		}
 
-		go s.dictLoop(runCtx, conn, k)
+		dictDone := make(chan struct{})
+		go func() {
+			defer close(dictDone)
+			dict.loop(runCtx, conn, k, s.DeviceID)
+		}()
 
 		pingDone := make(chan struct{})
 		go func() {
@@ -439,7 +447,7 @@ func (s *Syncer) Start(ctx context.Context) {
 					s.apply(clip)
 				}
 			case "dict":
-				s.applyDict(k, f)
+				dict.receive(k, f)
 			case "join":
 				s.answerJoin(runCtx, conn, k, f.D, f.J)
 			}
@@ -447,6 +455,8 @@ func (s *Syncer) Start(ctx context.Context) {
 
 		cancel()
 		<-pingDone
+		<-dictDone // 旧连接停止写检查点后，新组才能接管 sync/。
+		dict = nil
 		_ = conn.CloseNow()
 		s.mu.Lock()
 		if s.conn == conn {

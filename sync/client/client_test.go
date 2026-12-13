@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -254,6 +255,9 @@ func TestDictSyncBetweenDevices(t *testing.T) {
 	newFake := func(id string) *fake {
 		f := &fake{dir: t.TempDir(), id: id, words: map[string]bool{}}
 		os.WriteFile(filepath.Join(f.dir, "installation.yaml"), []byte("installation_id: \""+id+"\"\n"), 0o644)
+		if err := writeAtomic(filepath.Join(f.dir, "rime_frost.userdb", "0001.log"), []byte("db")); err != nil {
+			t.Fatal(err)
+		}
 		return f
 	}
 	run := func(f *fake) error {
@@ -290,8 +294,8 @@ func TestDictSyncBetweenDevices(t *testing.T) {
 	start("dev-a", a)
 	start("dev-b", b)
 	has := func(f *fake, w string) bool {
-		run(f)
-		return f.words[w]
+		snapshot, _ := os.ReadFile(filepath.Join(f.dir, "sync", f.id, DictFile))
+		return strings.Contains(string(snapshot), w)
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
@@ -300,7 +304,7 @@ func TestDictSyncBetweenDevices(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("words not merged: a=%v b=%v", a.words, b.words)
+	t.Fatal("words not merged by scheduler")
 }
 
 func TestStaleClipSendCannotCancelReplacementOrOverwritePending(t *testing.T) {
@@ -350,4 +354,198 @@ func TestStaleClipSendCannotCancelReplacementOrOverwritePending(t *testing.T) {
 	if s.pending != nil {
 		t.Fatal("successful retry left pending copy")
 	}
+}
+
+func TestDictCheckpoints(t *testing.T) {
+	key, err := protocol.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := func(t *testing.T) (*Syncer, string, string) {
+		dir := t.TempDir()
+		db := filepath.Join(dir, "rime_frost.userdb", "0001.log")
+		for path, value := range map[string]string{db: "learned", filepath.Join(dir, "installation.yaml"): "installation_id: local"} {
+			if err := writeAtomic(path, []byte(value)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := NewSyncer("desktop", nil)
+		s.Dict = &DictSync{Dirs: []string{dir}}
+		own := s.Dict.ownSnapshot(dir)
+		s.Dict.Trigger = func() error { return writeAtomic(own, []byte("fresh")) }
+		return s, own, db
+	}
+	send := func(b []byte) error {
+		if string(b) != "fresh" {
+			return errors.New("unexpected snapshot")
+		}
+		return nil
+	}
+	remote, err := key.SealDict("phone", []byte("remote"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("twenty reconnects and local throttle", func(t *testing.T) {
+		s, _, db := fixture(t)
+		if err := s.openDict(key).check(send); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		export := s.Dict.Trigger
+		s.Dict.Trigger = func() error { calls++; return export() }
+		for i := 0; i < 20; i++ {
+			if err := s.openDict(key).check(func([]byte) error { return errors.New("duplicate upload") }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(db, []byte("more learning"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ds := s.openDict(key)
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 0 || !ds.dirs[0].LocalDirty {
+			t.Fatalf("calls=%d state=%+v", calls, ds.dirs[0])
+		}
+		ds.dirs[0].LastSuccessfulMaintenanceAt = time.Now().Add(-31 * time.Minute)
+		if err := ds.check(send); err != nil || calls != 1 {
+			t.Fatalf("calls=%d error=%v", calls, err)
+		}
+	})
+	t.Run("restart and replay", func(t *testing.T) {
+		s, _, _ := fixture(t)
+		ds := s.openDict(key)
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		ds.receive(key, remote)
+		// 模拟快照已落盘、写检查点前崩溃。
+		c := ds.dirs[0]
+		delete(c.RemotePending, "phone")
+		if err := c.save(); err != nil {
+			t.Fatal(err)
+		}
+		ds = s.openDict(key)
+		c = ds.dirs[0]
+		if c.RemotePending["phone"] != digest([]byte("remote")) {
+			t.Fatal("missing disk reconciliation")
+		}
+		ds.receive(key, remote)
+		if len(c.RemotePending) != 1 {
+			t.Fatal("duplicate lost pending work")
+		}
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		ds = s.openDict(key)
+		ds.receive(key, remote)
+		c = ds.dirs[0]
+		if len(c.RemotePending) != 0 || c.RemoteApplied["phone"] != digest([]byte("remote")) {
+			t.Fatal(c)
+		}
+	})
+	t.Run("remote replacement during maintenance", func(t *testing.T) {
+		s, _, _ := fixture(t)
+		ds := s.openDict(key)
+		ds.receive(key, remote)
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := key.SealDict("phone", []byte("# header only change\nremote"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds.receive(key, replacement)
+		export := s.Dict.Trigger
+		s.Dict.Trigger = func() error {
+			ds.receive(key, remote)
+			return export()
+		}
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		c := s.openDict(key).dirs[0]
+		if c.RemoteApplied["phone"] != digest([]byte("# header only change\nremote")) || c.RemotePending["phone"] != digest([]byte("remote")) {
+			t.Fatal(c)
+		}
+	})
+	t.Run("busy failure timeout and stale success", func(t *testing.T) {
+		s, own, _ := fixture(t)
+		if err := writeAtomic(own, []byte("stale")); err != nil {
+			t.Fatal(err)
+		}
+		s.openDict(key).receive(key, remote)
+		for _, failure := range []error{ErrDictBusy, os.ErrInvalid, ErrDictTimeout, nil} {
+			s.Dict.Trigger = func() error { return failure }
+			ds := s.openDict(key)
+			err := ds.check(func([]byte) error { t.Fatal("uploaded stale file"); return nil })
+			if err == nil || (failure != nil && !errors.Is(err, failure)) {
+				t.Fatal(err)
+			}
+			c := s.openDict(key).dirs[0]
+			if c.BootstrapCompleted || !c.LastSuccessfulMaintenanceAt.IsZero() || len(c.RemotePending) != 1 || len(c.RemoteApplied) > 0 {
+				t.Fatal(c)
+			}
+		}
+	})
+	t.Run("retry upload only", func(t *testing.T) {
+		s, _, _ := fixture(t)
+		if err := s.openDict(key).check(func([]byte) error { return os.ErrClosed }); !errors.Is(err, os.ErrClosed) {
+			t.Fatal(err)
+		}
+		s.Dict.Trigger = func() error { t.Fatal("repeated export"); return nil }
+		ds := s.openDict(key)
+		if err := ds.check(send); err != nil || ds.dirs[0].LastUploadedFingerprint == "" {
+			t.Fatal(err)
+		}
+	})
+	t.Run("group rotation", func(t *testing.T) {
+		s, own, db := fixture(t)
+		ds := s.openDict(key)
+		ds.receive(key, remote)
+		if err := ds.check(send); err != nil {
+			t.Fatal(err)
+		}
+		other, err := protocol.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := s.openDict(other).dirs[0]
+		if c.BootstrapCompleted || len(c.RemotePending)+len(c.RemoteApplied) != 0 || c.LastUploadedFingerprint != "" {
+			t.Fatal(c)
+		}
+		for _, p := range []string{own, filepath.Join(c.dir, "sync", "phone", DictFile)} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatal(p, err)
+			}
+		}
+		if b, err := os.ReadFile(db); err != nil || string(b) != "learned" {
+			t.Fatal("lost local db")
+		}
+	})
+	t.Run("empty device and Linux manual sync", func(t *testing.T) {
+		s, own, db := fixture(t)
+		if err := os.Remove(db); err != nil {
+			t.Fatal(err)
+		}
+		s.Dict.Trigger = func() error { t.Fatal("empty device"); return nil }
+		ds := s.openDict(key)
+		if err := ds.check(send); err != nil || ds.dirs[0].BootstrapCompleted {
+			t.Fatal(err)
+		}
+		s.Dict.Trigger = nil
+		if err := writeAtomic(own, []byte("fresh")); err != nil {
+			t.Fatal(err)
+		}
+		ds = s.openDict(key)
+		ds.receive(key, remote)
+		c := ds.dirs[0]
+		if b, err := os.ReadFile(filepath.Join(c.dir, "sync", "phone", DictFile)); err != nil || string(b) != "remote" {
+			t.Fatal(err)
+		}
+		if err := ds.check(send); err != nil || c.LastUploadedFingerprint == "" || len(c.RemoteApplied) > 0 {
+			t.Fatal(c, err)
+		}
+	})
 }

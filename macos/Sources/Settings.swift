@@ -25,6 +25,7 @@ final class Model: ObservableObject {
 
     init() {
         sync.dict = DictSync()
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Rime.checkDeployment() }
         sync.onStatus = { [weak self] s in self?.status = s }
         checkUpdate()
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.checkUpdate() }

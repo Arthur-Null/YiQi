@@ -226,6 +226,58 @@ class PatchTests(unittest.TestCase):
         self.assertRegex(tsf, r"(?s)index == 0x7ffffffe.*GetResponseData.*_UpdateUI.*return;.*SendInput")
         self.assertIn("sizeof(INPUT)) != 2", tsf)
 
+    def test_auto_sync_companion_contract(self):
+        patch_text = (HERE / "yiqi.patch").read_text(encoding="utf-8")
+        companion = (ROOT / "windows/app/rime_windows.go").read_text(encoding="utf-8")
+        sync = companion.split("func syncRimeUserData()", 1)[1]
+        self.assertLess(sync.index("!sessionIdle()"), sync.index('startDeployer("/sync-auto")'))
+        self.assertIn("deployerMu.TryLock()", companion)
+        self.assertRegex(companion, r"cmd.Wait\(\)\s+deployerMu.Unlock\(\)")
+        self.assertIn("client.ErrDictTimeout", sync)
+        self.assertNotRegex(companion, r"CommandContext|Process.Kill|cmd.Run\(")
+        busy = re.search(r"SyncBusy = (\d+);", patch_text).group(1)
+        self.assertIn(f"exit.ExitCode() == {busy}", sync)
+        self.assertIn('!wcscmp(L"/sync-auto", lpCmdLine)', patch_text)
+        self.assertIn("WEASEL_IPC_TRY_START_MAINTENANCE", patch_text)
+        self.assertIn("~MaintenanceGuard()", patch_text)
+        self.assertIn("WaitForSingleObject(maintenanceOwner, 0)", patch_text)
+
+    def assert_auto_maintenance(self, source):
+        def read(rel):
+            return (source / rel).read_text(encoding="utf-8-sig")
+
+        deploy = read("WeaselDeployer/WeaselDeployer.cpp")
+        self.assertIn('!wcscmp(L"/sync", lpCmdLine)', deploy)
+        self.assertIn("return configurator.SyncUserData(true);", deploy)
+        sync = read("WeaselDeployer/Configurator.cpp").split("int Configurator::SyncUserData(", 1)[1]
+        self.assertLess(sync.index("if (automatic) return SyncBusy;"), sync.index("MSG_BY_IDS"))
+        guard, work = sync.split("} guard{hMutex, client, false};")
+        self.assertRegex(guard, r"~MaintenanceGuard\(\)\s*\{\s*ReleaseMutex\(mutex\);\s*"
+                                r"CloseHandle\(mutex\);\s*if \(accepted && client.Connect\(\)\) client.EndMaintenance")
+        self.assertNotRegex(work, r"MessageBox|MSG_BY_IDS|EndMaintenance|CloseHandle")
+        self.assertRegex(work, r"(?s)client.TryStartMaintenance\(\).*MaintenanceBusy\) return SyncBusy;"
+                               r".*!= MaintenanceAccepted\) return 1;\s*guard.accepted = true;"
+                               r".*client.StartMaintenance\(\).*sync_user_data\(\).*join_maintenance_thread")
+        ipc = read("WeaselIPCServer/WeaselServerImpl.cpp")
+        self.assertRegex(ipc, r"std::lock_guard guard\(g_api_mutex\);\s*HandlePipeMessage")
+        self.assertIn("GetNamedPipeClientProcessId(pipe, &pid)", ipc)
+        self.assertIn("PIPE_MSG_HANDLE(WEASEL_IPC_TRY_START_MAINTENANCE, OnTryStartMaintenance)", ipc)
+        self.assertIn("PIPE_MSG_HANDLE(WEASEL_IPC_START_MAINTENANCE, OnStartMaintenance)", ipc)
+        self.assertIn("::SetTimer(m_hWnd", ipc)
+        self.assertIn("lock(g_api_mutex, std::try_to_lock)", ipc)
+        self.assertIn("m_pRequestHandler->RecoverMaintenance()", ipc)
+        handler = read("RimeWithWeasel/RimeWithWeasel.cpp")
+        admission = handler.split("::TryStartMaintenance(", 1)[1].split("::RecoverMaintenance()", 1)[0]
+        steps = ["m_disabled", "m_session_status_map", "find_session(session)", "get_status(session",
+                 "status.is_composing", "free_status", "if (composing) return MaintenanceBusy",
+                 "GetLastInputInfo", "GetTickCount() - input.dwTime", "15000", "OpenProcess(SYNCHRONIZE",
+                 "maintenanceOwnerPid = pid", "StartMaintenance();", "return MaintenanceAccepted"]
+        indices = [admission.index(step) for step in steps]
+        self.assertEqual(indices, sorted(indices))
+        self.assertRegex(handler, r"WaitForSingleObject\(maintenanceOwner, 0\) == WAIT_OBJECT_0 &&\s*"
+                                  r"!_IsDeployerRunning\(\)\)\s*EndMaintenance\(maintenanceOwnerPid\)")
+        self.assertIn("owner != maintenanceOwnerPid || _IsDeployerRunning()", handler)
+
     def test_pinned_patch_and_drift(self):
         upstream = os.environ.get("WEASEL_SOURCE")
         if not upstream: self.skipTest("set WEASEL_SOURCE to a local Weasel checkout")
@@ -242,6 +294,7 @@ class PatchTests(unittest.TestCase):
             tracked.write_bytes(original)
             result = apply()
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_auto_maintenance(source)
             self.assertTrue((source / "include/QiDesignTokens.h").is_file())
             self.assertTrue((source / "include/QiSchemeSwitch.h").is_file())
             panel = (source / "WeaselUI/WeaselPanel.cpp").read_text(encoding="utf-8-sig")
@@ -273,6 +326,7 @@ class PatchTests(unittest.TestCase):
                 other = pathlib.Path(other)
                 clone = other / "source"
                 subprocess.run(["git", "clone", "--config", "core.autocrlf=false", "--quiet", "--no-hardlinks", upstream, str(clone)], check=True)
+                subprocess.run(["git", "-C", str(clone), "checkout", "--quiet", runtime.COMMIT], check=True)
                 checkout = other / "checkout"
                 for name in runtime.SOURCES:
                     target = checkout / name
@@ -281,5 +335,6 @@ class PatchTests(unittest.TestCase):
                     target.write_bytes(data if name.endswith(".ico") else data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
                 result = subprocess.run([sys.executable, str(checkout / "windows/inputmethod/patch.py"), str(clone)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_auto_maintenance(clone)
 
 if __name__ == "__main__": unittest.main()

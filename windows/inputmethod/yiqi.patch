@@ -1,5 +1,5 @@
 diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
-index 3f4e59d..e3eb000 100644
+index 3f4e59d..b258631 100644
 --- a/RimeWithWeasel/RimeWithWeasel.cpp
 +++ b/RimeWithWeasel/RimeWithWeasel.cpp
 @@ -1,6 +1,7 @@
@@ -10,7 +10,17 @@ index 3f4e59d..e3eb000 100644
  #include <StringAlgorithm.hpp>
  #include <WeaselConstants.h>
  #include <WeaselUtility.h>
-@@ -351,14 +352,71 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
+@@ -97,7 +98,8 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
+   _Setup();
+ }
+
+-RimeWithWeaselHandler::~RimeWithWeaselHandler() {
++RimeWithWeaselHandler::~RimeWithWeaselHandler() {
++  if (maintenanceOwner) CloseHandle(maintenanceOwner);
+   m_show_notifications.clear();
+   m_session_status_map.clear();
+   m_app_options.clear();
+@@ -351,14 +353,71 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
    m_active_session = ipc_id;
  }
 
@@ -86,16 +96,73 @@ index 3f4e59d..e3eb000 100644
  }
 
  bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
-@@ -555,7 +613,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
+@@ -520,13 +579,52 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
+   cinfo.is_last_page = ctx.menu.is_last_page;
+ }
+
+-void RimeWithWeaselHandler::StartMaintenance() {
++// Called under the same g_api_mutex as key and session requests.
++DWORD RimeWithWeaselHandler::TryStartMaintenance(DWORD pid) {
++  if (m_disabled || maintenanceOwner) return MaintenanceBusy;
++  for (const auto& pair : m_session_status_map) {
++    const auto session = pair.second.session_id;
++    if (!session || !rime_api->find_session(session)) continue;
++    RIME_STRUCT(RimeStatus, status);
++    if (!rime_api->get_status(session, &status)) return MaintenanceFailed;
++    const bool composing = !!status.is_composing;
++    rime_api->free_status(&status);
++    if (composing) return MaintenanceBusy;
++  }
++  LASTINPUTINFO input = {sizeof(LASTINPUTINFO), 0};
++  if (!GetLastInputInfo(&input)) return MaintenanceFailed;
++  if (DWORD(GetTickCount() - input.dwTime) < 15000) return MaintenanceBusy;
++  // Pin the process object to avoid PID reuse after a crash.
++  maintenanceOwner = OpenProcess(SYNCHRONIZE, FALSE, pid);
++  if (!maintenanceOwner) return MaintenanceFailed;
++  maintenanceOwnerPid = pid;
++  StartMaintenance();
++  return MaintenanceAccepted;
++}
++
++void RimeWithWeaselHandler::RecoverMaintenance() {
++  if (maintenanceOwner &&
++      WaitForSingleObject(maintenanceOwner, 0) == WAIT_OBJECT_0 &&
++      !_IsDeployerRunning())
++    EndMaintenance(maintenanceOwnerPid);
++}
++
++void RimeWithWeaselHandler::StartMaintenance() {
++  if (m_disabled) return;
+   m_session_status_map.clear();
+   Finalize();
+   _UpdateUI(0);
+ }
+
+-void RimeWithWeaselHandler::EndMaintenance() {
++void RimeWithWeaselHandler::EndMaintenance(DWORD owner) {
++  // AddSession and legacy IPC must not resume another process's work.
++  if (maintenanceOwner) {
++    if (owner != maintenanceOwnerPid || _IsDeployerRunning()) return;
++    CloseHandle(maintenanceOwner);
++    maintenanceOwner = nullptr;
++    maintenanceOwnerPid = 0;
++  }
++  if (!m_disabled) return;
+   if (m_disabled) {
+     Initialize();
+     _UpdateUI(0);
+@@ -555,8 +653,8 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
  }
 
  bool RimeWithWeaselHandler::_IsDeployerRunning() {
 -  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+-  bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
 +  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
-   bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
++  bool deployer_detected = !hMutex || GetLastError() == ERROR_ALREADY_EXISTS;
    if (hMutex) {
      CloseHandle(hMutex);
-@@ -729,26 +787,26 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
+   }
+@@ -729,26 +827,26 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
        if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
          tips = L"Deploying RIME";
        else
@@ -127,7 +194,7 @@ index 3f4e59d..e3eb000 100644
    } else if (m_message_type == "option") {
      status.type = SCHEMA;
      if (m_message_value == "!ascii_mode") {
-@@ -957,14 +1015,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+@@ -957,14 +1055,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
 
  static inline COLORREF blend_colors(COLORREF fcolor, COLORREF bcolor) {
    // 提取各通道的值
@@ -173,7 +240,7 @@ index 9a07343..52dc713 100644
  }
 
 diff --git a/WeaselDeployer/Configurator.cpp b/WeaselDeployer/Configurator.cpp
-index 1502322..aba1ad2 100644
+index 1502322..f5d0c44 100644
 --- a/WeaselDeployer/Configurator.cpp
 +++ b/WeaselDeployer/Configurator.cpp
 @@ -114,9 +114,9 @@ int Configurator::Run(bool installing) {
@@ -241,25 +308,104 @@ index 1502322..aba1ad2 100644
      // MB_OK | MB_ICONINFORMATION);
      MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
                 MB_OK | MB_ICONINFORMATION);
-@@ -196,15 +193,15 @@ int Configurator::DictManagement() {
+@@ -195,43 +192,45 @@ int Configurator::DictManagement() {
+   return 0;
  }
 
- int Configurator::SyncUserData() {
+-int Configurator::SyncUserData() {
 -  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
-+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
-   if (!hMutex) {
+-  if (!hMutex) {
 -    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
-+    LOG(ERROR) << "Error creating YiQiDeployerMutex.";
-     return 1;
-   }
-   if (GetLastError() == ERROR_ALREADY_EXISTS) {
-     LOG(WARNING) << "another deployer process is running; aborting operation.";
-     CloseHandle(hMutex);
+-    return 1;
+-  }
+-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+-    LOG(WARNING) << "another deployer process is running; aborting operation.";
+-    CloseHandle(hMutex);
 -    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
-+    // MessageBox(NULL, L"\u6b63\u5728\u57f7\u884c\u53e6\u4e00\u9805\u90e8\u7f72\u4efb\u52d9\uff0c\u8acb\u7a0d\u5019\u518d\u8a66\u3002", L"\u3010\u4e00\u7081\u8f93\u5165\u6cd5\u3011",
-     // MB_OK | MB_ICONINFORMATION);
-     MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
-                MB_OK | MB_ICONINFORMATION);
+-    // MB_OK | MB_ICONINFORMATION);
+-    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
+-               MB_OK | MB_ICONINFORMATION);
+-    return 1;
+-  }
+-
+-  weasel::Client client;
+-  if (client.Connect()) {
+-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
+-    client.StartMaintenance();
+-  }
+-
+-  {
+-    RimeApi* rime = rime_get_api();
+-    if (!rime->sync_user_data()) {
+-      LOG(ERROR) << "Error synching user data.";
+-      CloseHandle(hMutex);
+-      return 1;
+-    }
+-    rime->join_maintenance_thread();
+-  }
+-
+-  CloseHandle(hMutex);  // should be closed before resuming service.
+-
+-  if (client.Connect()) {
+-    LOG(INFO) << "Resuming service.";
+-    client.EndMaintenance();
+-  }
+-  return 0;
+-}
++int Configurator::SyncUserData(bool automatic) {
++  weasel::Client client;
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerMutex");
++  if (!hMutex) return 1;
++  if (GetLastError() == ERROR_ALREADY_EXISTS) {
++    CloseHandle(hMutex);
++    if (automatic) return SyncBusy;
++    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
++               MB_OK | MB_ICONINFORMATION);
++    return 1;
++  }
++
++  struct MaintenanceGuard {
++    HANDLE mutex;
++    weasel::Client& client;
++    bool accepted;
++    ~MaintenanceGuard() {
++      ReleaseMutex(mutex);
++      CloseHandle(mutex);
++      if (accepted && client.Connect()) client.EndMaintenance();
++    }
++  } guard{hMutex, client, false};
++
++  if (automatic) {
++    if (!client.Connect()) return 1;
++    const DWORD result = client.TryStartMaintenance();
++    if (result == MaintenanceBusy) return SyncBusy;
++    if (result != MaintenanceAccepted) return 1;
++    guard.accepted = true;
++  } else if (client.Connect()) {
++    client.StartMaintenance();
++    guard.accepted = true;
++  }
++
++  RimeApi* rime = rime_get_api();
++  if (!rime->sync_user_data()) {
++    LOG(ERROR) << "Error synching user data.";
++    return 1;
++  }
++  rime->join_maintenance_thread();
++  return 0;
++}
+diff --git a/WeaselDeployer/Configurator.h b/WeaselDeployer/Configurator.h
+index ac14091..4487fd2 100644
+--- a/WeaselDeployer/Configurator.h
++++ b/WeaselDeployer/Configurator.h
+@@ -10,5 +10,6 @@ class Configurator {
+   int Run(bool installing);
+   int UpdateWorkspace(bool report_errors = false);
+   int DictManagement();
+-  int SyncUserData();
++  static constexpr int SyncBusy = 75;
++  int SyncUserData(bool automatic = false);
+ };
 diff --git a/WeaselDeployer/SwitcherSettingsDialog.cpp b/WeaselDeployer/SwitcherSettingsDialog.cpp
 index 587cbc7..c2fe3e4 100644
 --- a/WeaselDeployer/SwitcherSettingsDialog.cpp
@@ -286,10 +432,10 @@ index 587cbc7..c2fe3e4 100644
        MSG_BY_IDS(IDS_STR_ERR_AT_LEAST_ONE_SEL, IDS_STR_NOT_REGULAR,
                   MB_OK | MB_ICONEXCLAMATION);
 diff --git a/WeaselDeployer/WeaselDeployer.cpp b/WeaselDeployer/WeaselDeployer.cpp
-index a578014..6aa4ecf 100644
+index a578014..288eb2b 100644
 --- a/WeaselDeployer/WeaselDeployer.cpp
 +++ b/WeaselDeployer/WeaselDeployer.cpp
-@@ -40,7 +40,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
+@@ -40,11 +40,11 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
    CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
    int ret = 0;
@@ -297,7 +443,13 @@ index a578014..6aa4ecf 100644
 +  HANDLE hMutex = CreateMutex(NULL, TRUE, L"YiQiDeployerExclusiveMutex");
    if (!hMutex) {
      ret = 1;
-   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+-  } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+-    ret = 1;
++  } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
++    ret = !wcscmp(L"/sync-auto", lpCmdLine) ? Configurator::SyncBusy : 1;
+   } else {
+     ret = Run(lpCmdLine);
+   }
 @@ -66,16 +66,16 @@ static int Run(LPTSTR lpCmdLine) {
      WCHAR msg[1024] = {0};
      if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
@@ -319,11 +471,70 @@ index a578014..6aa4ecf 100644
      }
      return 0;
    }
+@@ -90,6 +90,9 @@ static int Run(LPTSTR lpCmdLine) {
+     return configurator.DictManagement();
+   }
+
++  if (!wcscmp(L"/sync-auto", lpCmdLine))
++    return configurator.SyncUserData(true);
++
+   bool sync_user_dict = !wcscmp(L"/sync", lpCmdLine);
+   if (sync_user_dict) {
+     return configurator.SyncUserData();
+diff --git a/WeaselIPC/WeaselClientImpl.cpp b/WeaselIPC/WeaselClientImpl.cpp
+index 26122ad..c097d4c 100644
+--- a/WeaselIPC/WeaselClientImpl.cpp
++++ b/WeaselIPC/WeaselClientImpl.cpp
+@@ -156,6 +156,11 @@ void ClientImpl::EndSession() {
+   session_id = 0;
+ }
+
++DWORD ClientImpl::TryStartMaintenance() {
++  return static_cast<DWORD>(_SendMessage(WEASEL_IPC_TRY_START_MAINTENANCE,
++                                         GetCurrentProcessId(), 0));
++}
++
+ void ClientImpl::StartMaintenance() {
+   _SendMessage(WEASEL_IPC_START_MAINTENANCE, 0, 0);
+   session_id = 0;
+@@ -264,6 +269,10 @@ void Client::EndSession() {
+   m_pImpl->EndSession();
+ }
+
++DWORD Client::TryStartMaintenance() {
++  return m_pImpl->TryStartMaintenance();
++}
++
+ void Client::StartMaintenance() {
+   m_pImpl->StartMaintenance();
+ }
+diff --git a/WeaselIPC/WeaselClientImpl.h b/WeaselIPC/WeaselClientImpl.h
+index 7602792..6b14d7a 100644
+--- a/WeaselIPC/WeaselClientImpl.h
++++ b/WeaselIPC/WeaselClientImpl.h
+@@ -14,6 +14,7 @@ class ClientImpl {
+   void ShutdownServer();
+   void StartSession();
+   void EndSession();
++  DWORD TryStartMaintenance();
+   void StartMaintenance();
+   void EndMaintenance();
+   bool Echo();
 diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
-index 11225c4..7d39394 100644
+index 11225c4..6e4a4d1 100644
 --- a/WeaselIPCServer/WeaselServerImpl.cpp
 +++ b/WeaselIPCServer/WeaselServerImpl.cpp
-@@ -140,14 +140,13 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
+@@ -69,7 +69,8 @@ LRESULT ServerImpl::OnCreate(UINT uMsg,
+                              LPARAM lParam,
+                              BOOL& bHandled) {
+   // not neccessary...
+-  ::SetWindowText(m_hWnd, WEASEL_IPC_WINDOW);
++  ::SetWindowText(m_hWnd, WEASEL_IPC_WINDOW);
++  maintenanceTimer = ::SetTimer(m_hWnd, 1, 2000, nullptr);
+   return 0;
+ }
+
+@@ -140,14 +141,13 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
  }
 
  int ServerImpl::Start() {
@@ -344,7 +555,26 @@ index 11225c4..7d39394 100644
    }
 
    HWND hwnd = Create(NULL);
-@@ -256,16 +255,16 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
+@@ -164,6 +164,18 @@ int ServerImpl::Stop() {
+
+ static std::mutex g_api_mutex;
+
++LRESULT ServerImpl::OnMaintenanceTimer(UINT, WPARAM id, LPARAM, BOOL& handled) {
++  if (id != maintenanceTimer) {
++    handled = FALSE;
++    return 0;
++  }
++  // Never block the UI thread waiting for a pipe handler doing UI work.
++  std::unique_lock<std::mutex> lock(g_api_mutex, std::try_to_lock);
++  if (lock && m_pRequestHandler)
++    m_pRequestHandler->RecoverMaintenance();
++  return 0;
++}
++
+ int ServerImpl::Run() {
+   // This workaround causes a VC internal error:
+   // void PipeServer::Listen(ServerHandler handler);
+@@ -256,16 +268,16 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
    if (!m_pRequestHandler)
      return 0;
    /*
@@ -369,7 +599,29 @@ index 11225c4..7d39394 100644
     */
    RECT rc;
    int hi_res = (wParam >> 31) & 0x01;
-@@ -327,8 +326,14 @@ DWORD ServerImpl::OnClearComposition(WEASEL_IPC_COMMAND uMsg,
+@@ -292,6 +304,12 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
+   return 0;
+ }
+
++DWORD ServerImpl::OnTryStartMaintenance(WEASEL_IPC_COMMAND, DWORD pid, DWORD) {
++  if (!maintenanceTimer || !m_pRequestHandler || !pid)
++    return MaintenanceFailed;
++  return m_pRequestHandler->TryStartMaintenance(pid);
++}
++
+ DWORD ServerImpl::OnStartMaintenance(WEASEL_IPC_COMMAND uMsg,
+                                      DWORD wParam,
+                                      DWORD lParam) {
+@@ -304,7 +322,7 @@ DWORD ServerImpl::OnEndMaintenance(WEASEL_IPC_COMMAND uMsg,
+                                    DWORD wParam,
+                                    DWORD lParam) {
+   if (m_pRequestHandler)
+-    m_pRequestHandler->EndMaintenance();
++    m_pRequestHandler->EndMaintenance(wParam);
+   return 0;
+ }
+
+@@ -327,8 +345,14 @@ DWORD ServerImpl::OnClearComposition(WEASEL_IPC_COMMAND uMsg,
  DWORD ServerImpl::OnSelectCandidateOnCurrentPage(WEASEL_IPC_COMMAND uMsg,
                                                   DWORD wParam,
                                                   DWORD lParam) {
@@ -385,6 +637,57 @@ index 11225c4..7d39394 100644
 +  }
    return 0;
  }
+
+@@ -387,6 +411,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_IN, OnFocusIn)
+   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_OUT, OnFocusOut)
+   PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_INPUT_POS, OnUpdateInputPosition)
++  PIPE_MSG_HANDLE(WEASEL_IPC_TRY_START_MAINTENANCE, OnTryStartMaintenance)
+   PIPE_MSG_HANDLE(WEASEL_IPC_START_MAINTENANCE, OnStartMaintenance)
+   PIPE_MSG_HANDLE(WEASEL_IPC_END_MAINTENANCE, OnEndMaintenance)
+   PIPE_MSG_HANDLE(WEASEL_IPC_COMMIT_COMPOSITION, OnCommitComposition)
+@@ -430,6 +455,11 @@ void PipeServer::_ProcessPipeThread(HANDLE pipe, ServerHandler const& handler) {
+     for (;;) {
+       Res msg;
+       _Receive(pipe, &msg, sizeof(msg));
++      if (msg.Msg == WEASEL_IPC_TRY_START_MAINTENANCE ||
++          msg.Msg == WEASEL_IPC_END_MAINTENANCE) {
++        ULONG pid = 0;
++        msg.wParam = GetNamedPipeClientProcessId(pipe, &pid) ? pid : 0;
++      }
+       handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp); });
+     }
+   } catch (...) {
+diff --git a/WeaselIPCServer/WeaselServerImpl.h b/WeaselIPCServer/WeaselServerImpl.h
+index a4d123d..7847733 100644
+--- a/WeaselIPCServer/WeaselServerImpl.h
++++ b/WeaselIPCServer/WeaselServerImpl.h
+@@ -20,7 +20,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+   DECLARE_WND_CLASS(WEASEL_IPC_WINDOW)
+
+   BEGIN_MSG_MAP(WEASEL_IPC_WINDOW)
+-  MESSAGE_HANDLER(WM_CREATE, OnCreate)
++  MESSAGE_HANDLER(WM_CREATE, OnCreate)
++  MESSAGE_HANDLER(WM_TIMER, OnMaintenanceTimer)
+   MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+   MESSAGE_HANDLER(WM_CLOSE, OnClose)
+   MESSAGE_HANDLER(WM_QUERYENDSESSION, OnQueryEndSystemSession)
+@@ -57,6 +58,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+   DWORD OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
+                               DWORD wParam,
+                               DWORD lParam);
++  LRESULT OnMaintenanceTimer(UINT, WPARAM, LPARAM, BOOL&);
++  DWORD OnTryStartMaintenance(WEASEL_IPC_COMMAND, DWORD, DWORD);
+   DWORD OnStartMaintenance(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+   DWORD OnEndMaintenance(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+   DWORD OnCommitComposition(WEASEL_IPC_COMMAND uMsg,
+@@ -97,6 +100,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+   std::map<UINT, CommandHandler> m_MenuHandlers;
+   HMODULE m_hUser32Module;
+   SecurityAttribute sa;
++  UINT_PTR maintenanceTimer = 0;
+   BOOL m_darkMode;
+ };
 
 diff --git a/WeaselServer/WeaselServer.cpp b/WeaselServer/WeaselServer.cpp
 index b4cf8b2..91fa83a 100644
@@ -1607,7 +1910,7 @@ index 478e798..e40401c 100644
    weasel::UIStyle& m_style;
    weasel::UIStyle& m_ostyle;
 diff --git a/include/RimeWithWeasel.h b/include/RimeWithWeasel.h
-index 6fb0a4c..5a854a8 100644
+index 6fb0a4c..809e848 100644
 --- a/include/RimeWithWeasel.h
 +++ b/include/RimeWithWeasel.h
 @@ -46,8 +46,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
@@ -1623,6 +1926,26 @@ index 6fb0a4c..5a854a8 100644
    virtual bool HighlightCandidateOnCurrentPage(size_t index,
                                                 WeaselSessionId ipc_id,
                                                 EatLine eat);
+@@ -56,7 +58,9 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+   virtual void FocusOut(DWORD param, WeaselSessionId ipc_id);
+   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
+   virtual void StartMaintenance();
+-  virtual void EndMaintenance();
++  DWORD TryStartMaintenance(DWORD pid) override;
++  void RecoverMaintenance() override;
++  void EndMaintenance(DWORD owner = 0) override;
+   virtual void SetOption(WeaselSessionId ipc_id,
+                          const std::string& opt,
+                          bool val);
+@@ -66,6 +70,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+
+  private:
+   void _Setup();
++  DWORD maintenanceOwnerPid = 0;
++  HANDLE maintenanceOwner = nullptr;
+   bool _IsDeployerRunning();
+   void _UpdateUI(WeaselSessionId ipc_id);
+   void _LoadSchemaSpecificSettings(WeaselSessionId ipc_id,
 diff --git a/include/WeaselConstants.h b/include/WeaselConstants.h
 index 09625e4..3daf662 100644
 --- a/include/WeaselConstants.h
@@ -1640,7 +1963,7 @@ index 09625e4..3daf662 100644
  #define STRINGIZE(x) #x
  #define VERSION_STR(x) STRINGIZE(x)
 diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
-index 3065cb5..96f75c1 100644
+index 3065cb5..ac0c616 100644
 --- a/include/WeaselIPC.h
 +++ b/include/WeaselIPC.h
 @@ -6,8 +6,8 @@
@@ -1654,7 +1977,24 @@ index 3065cb5..96f75c1 100644
 
  #define WEASEL_IPC_METADATA_SIZE 1024
  #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
-@@ -65,7 +65,8 @@ struct RequestHandler {
+@@ -32,7 +32,15 @@ enum WEASEL_IPC_COMMAND {
+   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
+   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
+   WEASEL_IPC_CHANGE_PAGE,
+-  WEASEL_IPC_LAST_COMMAND
++  WEASEL_IPC_LAST_COMMAND,
++  WEASEL_IPC_TRY_START_MAINTENANCE
++};
++
++// Zero also covers transport errors and servers without this command.
++enum MaintenanceResult : DWORD {
++  MaintenanceFailed = 0,
++  MaintenanceAccepted = 1,
++  MaintenanceBusy = 2
+ };
+
+ namespace weasel {
+@@ -65,7 +73,8 @@ struct RequestHandler {
    }
    virtual void CommitComposition(DWORD session_id) {}
    virtual void ClearComposition(DWORD session_id) {}
@@ -1664,6 +2004,25 @@ index 3065cb5..96f75c1 100644
    virtual bool HighlightCandidateOnCurrentPage(size_t index,
                                                 DWORD session_id,
                                                 EatLine eat) {
+@@ -78,7 +87,9 @@ struct RequestHandler {
+   virtual void FocusOut(DWORD param, DWORD session_id) {}
+   virtual void UpdateInputPosition(RECT const& rc, DWORD session_id) {}
+   virtual void StartMaintenance() {}
+-  virtual void EndMaintenance() {}
++  virtual DWORD TryStartMaintenance(DWORD) { return MaintenanceFailed; }
++  virtual void RecoverMaintenance() {}
++  virtual void EndMaintenance(DWORD = 0) {}
+   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
+   virtual void UpdateColorTheme(BOOL darkMode) {}
+ };
+@@ -115,6 +126,7 @@ class Client {
+   // 結束會話
+   void EndSession();
+   // 進入維護模式
++  DWORD TryStartMaintenance();
+   void StartMaintenance();
+   // 退出維護模式
+   void EndMaintenance();
 diff --git a/include/WeaselUtility.h b/include/WeaselUtility.h
 index 54f840f..ca83061 100755
 --- a/include/WeaselUtility.h

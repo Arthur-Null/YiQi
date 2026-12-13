@@ -53,3 +53,40 @@ final class QiSyncIOSTests: XCTestCase {
         QiStore.setHotkey(QiStore.defaultHotkey)
     }
 }
+
+extension QiSyncIOSTests {
+    func testHiddenKeyboardUsesBackgroundEngineAndTransferOnlyNeverTriggers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let own = root.appendingPathComponent("sync/local/\(QiDictSync.file)")
+        try FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("installation_id: local\n".utf8).write(to: root.appendingPathComponent("installation.yaml"))
+        let data = Data("ni hao\t你好\tc=1\n".utf8)
+        try data.write(to: own)
+        try data.write(to: root.appendingPathComponent("rime_frost.userdb"))
+        let app = QiDictSync(userDir: root, trigger: nil)
+        let uploaded = expectation(description: "transfer cached export")
+        app.connected { bytes in XCTAssertEqual(bytes, data); uploaded.fulfill() }
+        app.receive(from: "peer", text: data)
+        app.syncNow()
+        wait(for: [uploaded], timeout: 3)
+        app.disconnected()
+        let ran = expectation(description: "background sync and export")
+        let keyboard = QiDictSync(userDir: root) {
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertFalse(QiEngineAccess.visibility.withLock { QiEngineAccess.visible })
+            try! Data("new export".utf8).write(to: own, options: .atomic)
+            return true
+        }
+        keyboard.connected { bytes in
+            XCTAssertEqual(bytes, Data("new export".utf8))
+            ran.fulfill()
+        }
+        keyboard.setKeyboardVisible(true)
+        keyboard.syncNow()
+        keyboard.setKeyboardVisible(false)
+        wait(for: [ran], timeout: 3)
+        keyboard.disconnected()
+        keyboard.setKeyboardVisible(true)
+    }
+}

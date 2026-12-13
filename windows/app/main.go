@@ -41,8 +41,9 @@ func main() {
 	app := newApp(version)
 	first := !app.store.Welcomed()
 	if first {
-		app.store.MarkWelcomed()
-		deployRime()
+		if _, err := startDeployer("/deploy"); err == nil {
+			app.store.MarkWelcomed()
+		}
 	}
 	show := forceSettings || first || app.pairCode == "" || !background
 	app.run(show)

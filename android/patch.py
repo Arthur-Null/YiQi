@@ -978,6 +978,46 @@ patch(IMS,
       "    override fun onDestroy() {\n"
       "        com.osfans.trime.qi.QiDict.setKeyboardVisible(false)\n"
       "        InputFeedbackManager.destroy()\n")
+# F15: 全新首装空白键盘。首次部署未完成时 ThemeScope 为空，onCreateInputView 跳过建键盘；部署完成后
+# ThemeManager.init 在注册主题监听之前就装好了主题（首次 fireChange 没有听众），随后 DeployMessage 触发的
+# selectTheme 又因主题未变而不通知，框架也不会再调 onCreateInputView——键盘一直只剩空底栏，只能杀进程。
+# 修复：Rime 就绪 / 部署成功后若真实键盘仍未建，就补建并对当前输入框补一次 onStartInputView；
+# 兜底：onStartInputView 发现键盘未建且 ThemeScope 已就绪时就地补建。已建好的常规路径不受影响。
+patch(IMS,
+      "                ColorManager.addOnChangedListener(onColorChangeListener)\n"
+      "            }\n",
+      "                ColorManager.addOnChangedListener(onColorChangeListener)\n"
+      "                ContextCompat.getMainExecutor(this@TrimeInputMethodService).execute { qiAttachDeferredInputView() }\n"
+      "            }\n")
+patch(IMS,
+      "                    lifecycleScope.launch { ThemeManager.selectTheme(themeId) }\n",
+      "                    lifecycleScope.launch {\n"
+      "                        ThemeManager.selectTheme(themeId)\n"
+      "                        qiAttachDeferredInputView()\n"
+      "                    }\n")
+patch(IMS,
+      "    private fun replaceInputView(scope: ThemeScope): InputView {\n",
+      "    private fun qiAttachDeferredInputView() {\n"
+      "        if (inputView != null) return\n"
+      "        val scope = themeScope ?: return\n"
+      "        Timber.i(\"YiQi: ThemeScope ready; attaching deferred input view\")\n"
+      "        replaceInputViews(scope)\n"
+      "        val info = currentInputEditorInfo\n"
+      "        if (isInputViewShown && info != null) onStartInputView(info, false)\n"
+      "    }\n\n"
+      "    private fun replaceInputView(scope: ThemeScope): InputView {\n")
+patch(IMS,
+      "        val (useVirtualKeyboard, useCandidatesView) =\n"
+      "            inputDeviceManager.evaluateOnStartInputView(attribute, this)\n",
+      "        if (inputView == null) {\n"
+      "            themeScope?.let {\n"
+      "                Timber.i(\"YiQi: input view missing on start; attaching now\")\n"
+      "                replaceInputViews(it)\n"
+      "            }\n"
+      "        }\n"
+      "        val (useVirtualKeyboard, useCandidatesView) =\n"
+      "            inputDeviceManager.evaluateOnStartInputView(attribute, this)\n")
+
 # F12: 连打 rollover（同 iOS KeyboardView.touchesBegan）：A 键未抬起时 B 键按下，A 若还是普通按下态
 # （没弹长按气泡、没进横滑移光标、不是退格等连发键、不是 Shift 等修饰键），立即取消 A 的长按计时并按普通点击结算
 # （已在上滑预览的按上滑副符号结算）；A 之后的移动与抬起不再触发任何动作。
@@ -1058,6 +1098,24 @@ patch(KB + "KeyView.kt",
       "                        )\n"
       "                        if (keyboard.refreshModifier()) keyboardView.invalidateAllKeys()\n"
       "                    }\n")
+
+# F14, C6: 静默上游「Rime Daemon / 部署中 / Deploy finish」系统通知。词库同步与杀进程恢复都会触发 Rime 部署，
+# 普通用户不应看到 Rime 术语横幅，「无感同步」也不该打扰；部署结果只记日志。
+# ensureChannel 改为删除「Rime Daemon」通知渠道：新装不再出现该渠道，旧版遗留的也在下次部署时清掉。
+NT = "app/src/main/java/com/osfans/trime/util/Notifications.kt"
+patch(NT,
+      "    fun ensureChannel() {\n        createNotificationChannel(CHANNEL_ID, appContext.getString(R.string.rime_daemon))\n    }\n",
+      "    fun ensureChannel() {\n"
+      "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) notificationManager.deleteNotificationChannel(CHANNEL_ID)\n"
+      "    }\n")
+patch(NT, "            .let { notificationManager.notify(MESSAGE_ID, it) }\n",
+      "            .let { timber.log.Timber.i(\"YiQi: 静默部署通知：%s\", it.extras.getCharSequence(NotificationCompat.EXTRA_TEXT)) }\n",
+      count=3)
+patch(NT, "            .let { notificationManager.notify(EXTERNAL_SYNC_FALLBACK_MESSAGE_ID, it) }\n",
+      "            .let { timber.log.Timber.w(\"YiQi: 静默外部目录授权通知：%s\", it.extras.getCharSequence(NotificationCompat.EXTRA_TEXT)) }\n")
+patch("app/src/main/java/com/osfans/trime/daemon/RimeDaemon.kt",
+      "        builder.build().let { notificationManager.notify(id, it) }\n",
+      "        builder.build().let { Timber.i(\"YiQi: 静默守护进程通知 #%d：%s\", id, it.extras.getCharSequence(NotificationCompat.EXTRA_TEXT)) }\n")
 
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {

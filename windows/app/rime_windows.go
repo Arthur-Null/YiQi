@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"qi/sync/client"
@@ -87,29 +89,44 @@ func notifyInputMethodScheme(rime *client.RimeState, s client.Scheme) {
 	}
 }
 
-func deployRime() {
-	for _, name := range []string{"YiQiDeployer.exe", "WeaselDeployer.exe"} {
-		deployer := filepath.Join(exeDir(), name)
-		if _, err := os.Stat(deployer); err != nil {
-			continue
-		}
-		cmd := exec.Command(deployer, "/deploy")
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		_ = cmd.Start()
-		return
+// 首次部署与入组共用同一把锁。启动前同步占位，等待进程时不阻塞托盘线程。
+var deployerMu sync.Mutex
+
+func startDeployer(arg string) (<-chan error, error) {
+	if !deployerMu.TryLock() {
+		return nil, client.ErrDictBusy
 	}
+	cmd := exec.Command(filepath.Join(exeDir(), "YiQiDeployer.exe"), arg)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		deployerMu.Unlock()
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		deployerMu.Unlock()
+		done <- err
+	}()
+	return done, nil
 }
 
-// C9: 请输入法服务做一次「同步用户资料」：导出本机词库快照，并合并其他设备的快照。
 func syncRimeUserData() error {
-	for _, name := range []string{"YiQiDeployer.exe", "WeaselDeployer.exe"} {
-		deployer := filepath.Join(exeDir(), name)
-		if _, err := os.Stat(deployer); err != nil {
-			continue
-		}
-		cmd := exec.Command(deployer, "/sync")
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		return cmd.Run()
+	if !sessionIdle() {
+		return client.ErrDictBusy
 	}
-	return os.ErrNotExist
+	done, err := startDeployer("/sync-auto")
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-done:
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 75 {
+			return client.ErrDictBusy
+		}
+		return err
+	case <-time.After(90 * time.Second):
+		// 软超时。Wait 继续持锁至子进程完成清理，不能杀掉正在写库的进程。
+		return client.ErrDictTimeout
+	}
 }
