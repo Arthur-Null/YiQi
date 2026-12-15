@@ -80,6 +80,56 @@
     },
     "backspaceRepeatDelayMs": 400,
     "backspaceRepeatIntervalMs": 80,
+    "backspaceSwipeClear": {
+      "enabled": true,
+      "pages": ["qwerty", "digits", "number", "symbols"],
+      "minTravelPt": 24,
+      "verticalDominanceRatio": 1.5,
+      "pauseRepeatTravelPt": 10,
+      "cancelTravelPt": 8,
+      "triggerOnRelease": true,
+      "previewLabel": "清空",
+      "lockAfterRepeat": true,
+      "cancelConsumesTouch": true,
+      "singlePointerOnly": true,
+      "disableInSecureFields": true,
+      "undo": {
+        "label": "撤回",
+        "accessibilityLabel": "撤回清空",
+        "timeoutMs": 5000,
+        "style": "clipboardPill",
+        "priorityAboveClipboard": true,
+        "memoryOnly": true,
+        "restoreCommittedPlainTextOnly": true
+      },
+      "android": {
+        "scope": "full_field",
+        "maxSnapshotUtf16": 16384
+      },
+      "ios": {
+        "scope": "current_paragraph",
+        "crossesNewline": false,
+        "maxSnapshotUtf16": 2048,
+        "maxGraphemes": 512,
+        "maxDeleteSteps": 512,
+        "maxCursorProbeSteps": 32,
+        "batchSize": 8,
+        "operationTimeoutMs": 1000
+      }
+    },
+    "antiMistouch": {
+      "androidKeyboardHeightDp": 238,
+      "iosKeyHeightPt": 48,
+      "verticalGap": 10,
+      "horizontalGap": 5,
+      "iosSwitchKeyHysteresisHorizontalPt": 5.5,
+      "iosSwitchKeyHysteresisVerticalPt": 7.0,
+      "iosRow3GapBiasToLetters": true,
+      "iosBottomRowGapBiasToSpace": true,
+      "letterSlideCursorMinTravelPt": 24,
+      "spaceSlideCursorMinTravelPt": 16,
+      "consumeLetterOnlyAfterCursorStep": true
+    },
     "slideCursorOnKeys": true,
     "spaceShowsCurrentScheme": true,
     "schemeToggleReinterpretsPreedit": true,

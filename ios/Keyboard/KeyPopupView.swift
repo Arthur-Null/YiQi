@@ -8,6 +8,8 @@ final class KeyPopupView: UIView {
     static let height: CGFloat = 44
     static let itemWidth: CGFloat = 38
     static let previewWidth: CGFloat = 46
+    /// 双字预览（退格上滑「清空」）
+    static let wideItemWidth: CGFloat = 64
     static let inset: CGFloat = 3
     static let cornerRadius: CGFloat = 10
 

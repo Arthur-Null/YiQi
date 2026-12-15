@@ -38,6 +38,12 @@ struct KeySpec {
         default: return false
         }
     }
+
+    /// 与功能键相邻时独占中间空隙的键（字母键、空格键），见 KeyGridView.splits
+    var prefersGapHits: Bool { slidesCursor }
+
+    /// 横滑移光标的起滑距离：空格键 16pt，字母键 24pt（design/mobile-keyboard.json antiMistouch）
+    var slideCursorTravel: CGFloat { action == .space ? 16 : 24 }
 }
 
 enum RowItem {

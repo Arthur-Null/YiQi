@@ -1099,6 +1099,365 @@ patch(KB + "KeyView.kt",
       "                        if (keyboard.refreshModifier()) keyboardView.invalidateAllKeys()\n"
       "                    }\n")
 
+# F16（design/mobile-keyboard.json behaviors.backspaceSwipeClear / antiMistouch，与 iOS KeyboardView 1:1）：
+# 主键盘四页（26 键 / 数字符号 / 九宫格数字 / 全符号）的退格键改用 5 态状态机：
+#   pending：按下不删字，400ms 后转 repeating；松手删 1 字
+#   repeating：立即删 1 字，此后每 80ms 删 1 字，手指移出退格热区（四周外扩 8dp）暂停；本次触摸不再能转为清空
+#   上滑 > 10dp 且纵向占优：暂停连删计时（回落再计时），慢速上滑途中不会突然连删
+#   armed：上滑 ≥ 24dp 且纵向 ≥ 横向 1.5 倍，取消连删并在退格正上方弹出「清空」预览、轻震，松手复核后清空
+#   cancelled：armed 后回拖到 dy > -8dp、横向反超纵向、多指竞争、切页 / 触摸取消，收起预览且零删除
+# 只有原始触点就在退格键上的单指手势能清空（滑入退格、rollover 结算都不会触发）；密码框禁用（QiClear.isSecure）。
+# 表情面板底栏的退格是液体键盘自己的按键，不经过 KeyView，保持纯退格。
+GF = KB + "GestureFrame.kt"
+patch(GF,
+      "    private var qiDown = false\n    private var qiSettled = false\n",
+      "    private var qiDown = false\n    private var qiSettled = false\n"
+      "    private var qiSlideMoved = false\n"
+      "    private var qiBs = QI_BS_NONE\n"
+      "    private var qiClearAllowed = false\n"
+      "    private var qiRepeatPaused = false\n"
+      "    private var qiBsJob: Job? = null\n"
+      "    private var qiLastX = 0f\n"
+      "    private var qiLastY = 0f\n")
+patch(GF,
+      "    var hasPopup = false\n",
+      "    var hasPopup = false\n\n"
+      "    /** 主键盘四页的退格键：启用上滑清空状态机 */\n"
+      "    var qiClearKey = false\n"
+      "    var qiCanClear: () -> Boolean = { false }\n"
+      "    var qiOtherPointerDown: () -> Boolean = { false }\n"
+      "    var onQiClearPreview: ((Boolean) -> Unit)? = null\n"
+      "    var onQiClear: (() -> Unit)? = null\n"
+      "    /** 横滑移光标起滑距离：字母等普通键 24dp，空格键 16dp */\n"
+      "    var qiSlideTravelDp = 16f\n"
+      "    val qiIsDown: Boolean get() = qiDown\n")
+patch(GF,
+      "                qiDown = true\n                qiSettled = false\n",
+      "                qiDown = true\n                qiSettled = false\n"
+      "                qiSlideMoved = false\n"
+      "                qiLastX = x\n"
+      "                qiLastY = y\n")
+patch(GF,
+      "                if (hasLongPress || isRepeatable || hasPopup) {\n"
+      "                    startLongPressJob(currentTouchId)\n"
+      "                }\n",
+      "                if (qiClearKey) {\n"
+      "                    qiBs = QI_BS_PENDING\n"
+      "                    qiRepeatPaused = false\n"
+      "                    qiClearAllowed = !qiOtherPointerDown()\n"
+      "                    qiScheduleRepeat(currentTouchId)\n"
+      "                    return true\n"
+      "                }\n"
+      "                if (hasLongPress || isRepeatable || hasPopup) {\n"
+      "                    startLongPressJob(currentTouchId)\n"
+      "                }\n")
+patch(GF,
+      "                if (qiSettled) return true\n                drawableHotspotChanged(x, y)\n",
+      "                if (qiSettled) return true\n"
+      "                if (qiBs != QI_BS_NONE) {\n"
+      "                    qiMoveBackspace(x, y)\n"
+      "                    return true\n"
+      "                }\n"
+      "                drawableHotspotChanged(x, y)\n")
+# 横滑移光标：按起始键判定（字母 24dp / 空格 16dp），起滑点即计步原点——再走满一步才真正移动光标并消费原键；
+# 进入横滑预备态但一步没动就松手，按普通点击结算，不吞键
+patch(GF, "abs(dx) >= qiDp(16f) && abs(dx) > abs(dy) * 1.25f", "abs(dx) >= qiDp(qiSlideTravelDp) && abs(dx) > abs(dy) * 1.25f")
+patch(GF,
+      "                            slideActivated = true\n                            lastX = startX\n",
+      "                            slideActivated = true\n                            lastX = x\n")
+patch(GF,
+      "                            onSlide?.invoke(step, x, y)\n                            lastX = x\n",
+      "                            onSlide?.invoke(step, x, y)\n                            lastX = x\n"
+      "                            qiSlideMoved = true\n")
+patch(GF,
+      "                if (qiSettled) {\n"
+      "                    isPressed = false\n"
+      "                    cancelJobs()\n"
+      "                    return true\n"
+      "                }\n",
+      "                if (qiSettled) {\n"
+      "                    isPressed = false\n"
+      "                    cancelJobs()\n"
+      "                    return true\n"
+      "                }\n"
+      "                if (qiBs != QI_BS_NONE) {\n"
+      "                    isPressed = false\n"
+      "                    cancelJobs()\n"
+      "                    qiEndBackspace(true)\n"
+      "                    return true\n"
+      "                }\n")
+patch(GF,
+      "                if (slideActivated) {\n"
+      "                    onSlide?.invoke(0, x, y)\n"
+      "                    onCancel?.invoke()\n"
+      "                    return true\n"
+      "                }\n",
+      "                if (slideActivated) {\n"
+      "                    onSlide?.invoke(0, x, y)\n"
+      "                    if (qiSlideMoved) {\n"
+      "                        onCancel?.invoke()\n"
+      "                    } else {\n"
+      "                        dispatchBehavior(KeyBehavior.CLICK, false)\n"
+      "                    }\n"
+      "                    return true\n"
+      "                }\n")
+patch(GF,
+      "            MotionEvent.ACTION_CANCEL -> {\n                qiDown = false\n",
+      "            MotionEvent.ACTION_CANCEL -> {\n                qiDown = false\n"
+      "                if (qiBs != QI_BS_NONE) qiEndBackspace(false)\n")
+patch(GF,
+      "    fun qiSettleRollover() {\n",
+      "    fun qiSettleRollover() {\n"
+      "        // 退格按住时别的手指落下：已弹「清空」预览的直接取消（零删除），否则本次触摸不再能转为清空\n"
+      "        if (qiBs != QI_BS_NONE) {\n"
+      "            if (qiBs == QI_BS_ARMED) qiCancelBackspace() else qiClearAllowed = false\n"
+      "            return\n"
+      "        }\n")
+patch(GF,
+      "    private fun cancelJobs() {\n        longPressJob?.cancel()\n",
+      "    private fun qiScheduleRepeat(id: Int) {\n"
+      "        qiBsJob?.cancel()\n"
+      "        qiBsJob = lifecycleScope.launch {\n"
+      "            delay(QI_REPEAT_DELAY_MS)\n"
+      "            if (touchId != id || qiBs != QI_BS_PENDING || qiRepeatPaused) return@launch\n"
+      "            qiBs = QI_BS_REPEATING\n"
+      "            qiClearAllowed = false\n"
+      "            isLongPressed = true\n"
+      "            while (true) {\n"
+      "                if (qiInHotZone()) {\n"
+      "                    if (vibrateOnKeyRepeat) InputFeedbackManager.keyPressVibrate(this@GestureFrame)\n"
+      "                    dispatchBehavior(KeyBehavior.CLICK, true)\n"
+      "                }\n"
+      "                delay(QI_REPEAT_INTERVAL_MS)\n"
+      "            }\n"
+      "        }\n"
+      "    }\n\n"
+      "    private fun qiInHotZone(): Boolean {\n"
+      "        val slop = qiDp(8f)\n"
+      "        return qiLastX >= -slop && qiLastX <= width + slop && qiLastY >= -slop && qiLastY <= height + slop\n"
+      "    }\n\n"
+      "    private fun qiMoveBackspace(x: Float, y: Float) {\n"
+      "        qiLastX = x\n"
+      "        qiLastY = y\n"
+      "        val dx = x - startX\n"
+      "        val up = startY - y\n"
+      "        when (qiBs) {\n"
+      "            QI_BS_PENDING -> when {\n"
+      "                qiClearAllowed && up >= qiDp(24f) && up >= abs(dx) * 1.5f && qiCanClear() -> {\n"
+      "                    qiBs = QI_BS_ARMED\n"
+      "                    qiBsJob?.cancel()\n"
+      "                    onQiClearPreview?.invoke(true)\n"
+      "                    if (vibrateOnKeyPress) InputFeedbackManager.keyPressVibrate(this)\n"
+      "                }\n"
+      "                up > qiDp(10f) && up > abs(dx) -> if (!qiRepeatPaused) {\n"
+      "                    qiRepeatPaused = true\n"
+      "                    qiBsJob?.cancel()\n"
+      "                }\n"
+      "                qiRepeatPaused && up <= qiDp(10f) -> {\n"
+      "                    qiRepeatPaused = false\n"
+      "                    qiScheduleRepeat(touchId)\n"
+      "                }\n"
+      "            }\n"
+      "            QI_BS_ARMED -> if (up < qiDp(8f) || up < abs(dx)) qiCancelBackspace()\n"
+      "        }\n"
+      "    }\n\n"
+      "    private fun qiCancelBackspace() {\n"
+      "        qiBsJob?.cancel()\n"
+      "        if (qiBs == QI_BS_ARMED) onQiClearPreview?.invoke(false)\n"
+      "        qiBs = QI_BS_CANCELLED\n"
+      "        qiClearAllowed = false\n"
+      "        isPressed = false\n"
+      "    }\n\n"
+      "    /** 松手（fire）或触摸取消时结算：pending 删 1 字，armed 复核后清空，其余状态零删除 */\n"
+      "    private fun qiEndBackspace(fire: Boolean) {\n"
+      "        val phase = qiBs\n"
+      "        qiBs = QI_BS_NONE\n"
+      "        qiBsJob?.cancel()\n"
+      "        qiRepeatPaused = false\n"
+      "        isLongPressed = false\n"
+      "        if (phase == QI_BS_ARMED) onQiClearPreview?.invoke(false)\n"
+      "        when {\n"
+      "            fire && phase == QI_BS_PENDING -> dispatchBehavior(KeyBehavior.CLICK, false)\n"
+      "            fire && phase == QI_BS_ARMED && qiCanClear() -> {\n"
+      "                onCancel?.invoke()\n"
+      "                onQiClear?.invoke()\n"
+      "            }\n"
+      "            else -> onCancel?.invoke()\n"
+      "        }\n"
+      "    }\n\n"
+      "    override fun onDetachedFromWindow() {\n"
+      "        // 切页 / 收起键盘时视图被摘下：本次退格手势作废，不再连删\n"
+      "        if (qiBs != QI_BS_NONE) qiEndBackspace(false)\n"
+      "        super.onDetachedFromWindow()\n"
+      "    }\n\n"
+      "    private fun cancelJobs() {\n        longPressJob?.cancel()\n        qiBsJob?.cancel()\n")
+patch(GF,
+      "    companion object {\n        private val swipeTravel",
+      "    companion object {\n"
+      "        private const val QI_BS_NONE = 0\n"
+      "        private const val QI_BS_PENDING = 1\n"
+      "        private const val QI_BS_REPEATING = 2\n"
+      "        private const val QI_BS_ARMED = 3\n"
+      "        private const val QI_BS_CANCELLED = 4\n"
+      "        private const val QI_REPEAT_DELAY_MS = 400L\n"
+      "        private const val QI_REPEAT_INTERVAL_MS = 80L\n"
+      "        private val swipeTravel")
+KV = KB + "KeyView.kt"
+patch(KV,
+      "        hasPopup = key.popup.isNotEmpty()\n",
+      "        hasPopup = key.popup.isNotEmpty()\n"
+      "        qiClearKey = isRepeatable && key.click?.code == KeyEvent.KEYCODE_DEL\n"
+      "        qiSlideTravelDp = if (key.click?.code == KeyEvent.KEYCODE_SPACE) 16f else 24f\n"
+      "        qiCanClear = { com.osfans.trime.qi.QiClear.canClear(service) }\n"
+      "        qiOtherPointerDown = {\n"
+      "            (0 until keyboardView.childCount).any { i ->\n"
+      "                (keyboardView.getChildAt(i) as? KeyView)?.let { it !== this && it.qiIsDown } == true\n"
+      "            }\n"
+      "        }\n"
+      "        onQiClearPreview = { show ->\n"
+      "            if (show) {\n"
+      "                popup.listener.onPopupAction(\n"
+      "                    PopupAction.PreviewAction(id, com.osfans.trime.qi.QiClear.PREVIEW_LABEL, bounds),\n"
+      "                )\n"
+      "            } else {\n"
+      "                dismissPopupPreview()\n"
+      "            }\n"
+      "        }\n"
+      "        onQiClear = { com.osfans.trime.qi.QiClear.clear(service) }\n")
+# 上游连发结束松手时会再派发一次 LONG_CLICK，被这里当成 CLICK 多删一个字；只认连发本身的 CLICK
+patch(KV,
+      "                } else if (isRepeatable) {\n"
+      "                    key.getAction(KeyBehavior.CLICK)?.let { processKeyAction(it, KeyBehavior.CLICK) }\n",
+      "                } else if (isRepeatable && behavior == KeyBehavior.CLICK) {\n"
+      "                    key.getAction(KeyBehavior.CLICK)?.let { processKeyAction(it, KeyBehavior.CLICK) }\n")
+# 「清空」等双字预览加宽到 64dp，不缩字也不裁切（单字预览仍用主题 popup_width）
+PD = "app/src/main/java/com/osfans/trime/ime/popup/PopupDelegate.kt"
+patch(PD,
+      "            lastShowTime = System.currentTimeMillis()\n            setText(content)\n            return\n",
+      "            lastShowTime = System.currentTimeMillis()\n            setText(content)\n"
+      "            qiResize(this, content, bounds)\n            return\n")
+patch(PD, "        placePopup(popup, bounds)\n", "        placePopup(popup, bounds, content)\n")
+patch(PD,
+      "    private fun placePopup(ui: PopupEntryUi, bounds: Rect) {\n",
+      "    private fun qiPopupWidth(content: String): Int =\n"
+      "        if (content.length > 1 && !content.startsWith(\"ic@\")) maxOf(popupWidth, context.dp(64)) else popupWidth\n\n"
+      "    private fun qiPopupLeft(bounds: Rect, w: Int): Int =\n"
+      "        ((bounds.left + bounds.right - w) / 2 - rootBounds.left).coerceIn(0, maxOf(0, rootBounds.width() - w))\n\n"
+      "    private fun qiResize(ui: PopupEntryUi, content: String, bounds: Rect) {\n"
+      "        val lp = ui.root.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return\n"
+      "        val w = qiPopupWidth(content)\n"
+      "        if (lp.width == w) return\n"
+      "        lp.width = w\n"
+      "        lp.leftMargin = qiPopupLeft(bounds, w)\n"
+      "        ui.root.layoutParams = lp\n"
+      "    }\n\n"
+      "    private fun placePopup(ui: PopupEntryUi, bounds: Rect, content: String) {\n")
+patch(PD,
+      "                lParams(popupWidth, popupHeight) {\n"
+      "                    // align popup bottom with key border bottom\n"
+      "                    topMargin = maxOf(rootBounds.top, bounds.bottom - popupHeight - popupBottomMargin) - rootBounds.top\n"
+      "                    leftMargin = (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left\n"
+      "                },\n",
+      "                lParams(qiPopupWidth(content), popupHeight) {\n"
+      "                    // align popup bottom with key border bottom\n"
+      "                    topMargin = maxOf(rootBounds.top, bounds.bottom - popupHeight - popupBottomMargin) - rootBounds.top\n"
+      "                    leftMargin = if (qiPopupWidth(content) == popupWidth) {\n"
+      "                        (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left\n"
+      "                    } else {\n"
+      "                        qiPopupLeft(bounds, qiPopupWidth(content))\n"
+      "                    }\n"
+      "                },\n")
+# 撤回快照的生命周期：自身清空的 onUpdateSelection 回声由 QiClear 的事务标记识别；切框 / 收键盘 / 任何按键动作销毁
+patch(IMS, "        super.onUpdateSelection(\n",
+      "        com.osfans.trime.qi.QiClear.onUpdateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)\n"
+      "        super.onUpdateSelection(\n")
+patch(IMS,
+      "        Timber.d(\"onStartInput: restarting=$restarting\")\n",
+      "        Timber.d(\"onStartInput: restarting=$restarting\")\n"
+      "        com.osfans.trime.qi.QiClear.discard()\n")
+patch(IMS,
+      "        com.osfans.trime.qi.QiDict.setKeyboardVisible(false)\n        decorLocationUpdated = false\n",
+      "        com.osfans.trime.qi.QiDict.setKeyboardVisible(false)\n"
+      "        com.osfans.trime.qi.QiClear.discard()\n"
+      "        decorLocationUpdated = false\n")
+patch("app/src/main/java/com/osfans/trime/ime/keyboard/CommonKeyboardActionListener.kt",
+      "            override fun onAction(action: KeyAction) {\n",
+      "            override fun onAction(action: KeyAction) {\n"
+      "                com.osfans.trime.qi.QiClear.discard()\n")
+# 候选栏「撤回」胶囊复用剪贴板气泡：显示优先级 组合候选（barStateMachine）> 撤回 > 剪贴板建议 > 工具栏；
+# 撤回期间新剪贴板只更新缓存文字，不抢占；撤回消失后按原 100 秒规则恢复剪贴板气泡
+patch("app/src/main/java/com/osfans/trime/ime/bar/ui/ClipboardSuggestionUi.kt",
+      "    private val icon =\n", "    val icon =\n")
+IBD = "app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt"
+patch(IBD,
+      "    private var qiShownClipTime = 0L\n",
+      "    private var qiShownClipTime = 0L\n"
+      "    private var qiClipText: CharSequence = \"\"\n"
+      "    private var qiUndoShown = false\n"
+      "    private var qiClipIcon: android.graphics.drawable.Drawable? = null\n")
+patch(IBD,
+      "                alwaysUi.clipboardUi.text.text = it.text.take(42)\n                qiShownClipTime = it.time\n",
+      "                qiClipText = it.text.take(42)\n"
+      "                if (!com.osfans.trime.qi.QiClear.undoActive) alwaysUi.clipboardUi.text.text = qiClipText\n"
+      "                qiShownClipTime = it.time\n")
+patch(IBD,
+      "    private fun evalAlwaysUiState() {\n"
+      "        val newState =\n"
+      "            when {\n"
+      "                isClipboardFresh -> AlwaysUi.State.Clipboard\n",
+      "    private fun qiApplyUndoPill() {\n"
+      "        val undo = com.osfans.trime.qi.QiClear.undoActive\n"
+      "        if (undo == qiUndoShown) return\n"
+      "        qiUndoShown = undo\n"
+      "        val ui = alwaysUi.clipboardUi\n"
+      "        if (undo) {\n"
+      "            if (qiClipIcon == null) qiClipIcon = ui.icon.drawable\n"
+      "            ui.icon.setImageDrawable(com.osfans.trime.qi.QiClear.UndoDrawable(scope.color(\"accent_back\")))\n"
+      "            ui.text.text = \"撤回\"\n"
+      "            ui.suggestionView.contentDescription = \"撤回清空\"\n"
+      "        } else {\n"
+      "            qiClipIcon?.let { ui.icon.setImageDrawable(it) }\n"
+      "            ui.text.text = qiClipText\n"
+      "            ui.suggestionView.contentDescription = null\n"
+      "        }\n"
+      "    }\n\n"
+      "    private fun evalAlwaysUiState() {\n"
+      "        qiApplyUndoPill()\n"
+      "        val newState =\n"
+      "            when {\n"
+      "                com.osfans.trime.qi.QiClear.undoActive -> AlwaysUi.State.Clipboard\n"
+      "                isClipboardFresh -> AlwaysUi.State.Clipboard\n")
+patch(IBD,
+      "                setOnClickListener {\n"
+      "                    val content = ClipboardHelper.lastBean?.text\n",
+      "                setOnClickListener {\n"
+      "                    if (com.osfans.trime.qi.QiClear.undoActive) {\n"
+      "                        com.osfans.trime.qi.QiClear.undo(service)\n"
+      "                        return@setOnClickListener\n"
+      "                    }\n"
+      "                    val content = ClipboardHelper.lastBean?.text\n")
+patch(IBD,
+      "                setOnLongClickListener {\n"
+      "                    ClipboardHelper.lastBean?.let {\n",
+      "                setOnLongClickListener {\n"
+      "                    if (com.osfans.trime.qi.QiClear.undoActive) return@setOnLongClickListener true\n"
+      "                    ClipboardHelper.lastBean?.let {\n")
+patch(IBD,
+      "            clipboardUi.dismiss.setOnClickListener {\n"
+      "                dismissClipboardSuggestion()\n"
+      "            }\n",
+      "            clipboardUi.dismiss.setOnClickListener {\n"
+      "                if (com.osfans.trime.qi.QiClear.undoActive) {\n"
+      "                    com.osfans.trime.qi.QiClear.discard()\n"
+      "                } else {\n"
+      "                    dismissClipboardSuggestion()\n"
+      "                }\n"
+      "            }\n")
+patch(IBD,
+      "            ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)\n",
+      "            ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)\n"
+      "            com.osfans.trime.qi.QiClear.onChange = { evalAlwaysUiState() }\n")
+
 # F14, C6: 静默上游「Rime Daemon / 部署中 / Deploy finish」系统通知。词库同步与杀进程恢复都会触发 Rime 部署，
 # 普通用户不应看到 Rime 术语横幅，「无感同步」也不该打扰；部署结果只记日志。
 # ensureChannel 改为删除「Rime Daemon」通知渠道：新装不再出现该渠道，旧版遗留的也在下次部署时清掉。

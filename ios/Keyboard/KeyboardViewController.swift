@@ -23,6 +23,15 @@ final class KeyboardViewController: UIInputViewController {
         isComposing: false, schema: .flypy, asciiMode: false
     )
     private var clipSuggestion: String?
+    // 退格上滑清空（design/mobile-keyboard.json backspaceSwipeClear）：进行中的正文事务与 5 秒撤回快照，仅存内存
+    private var clearOperation: TextClearOperation?
+    private var undoText: String?
+    private var undoDocument: UUID?
+    private var undoExpiry: DispatchWorkItem?
+    /// 清空事务结束后的短暂窗口：宿主迟到的 textDidChange 回声不算外部改动
+    private var clearEchoUntil: CFTimeInterval = 0
+    private static let undoTimeout: TimeInterval = 5
+    private static let clearEchoWindow: CFTimeInterval = 0.3
     // 本控制器置过「键盘可见」且尚未在 viewWillDisappear 撤销；deinit 兜底只在它为 true 时生效
     private var markedVisible = false
     private var dismissedClipTS: Int64 = 0
@@ -104,6 +113,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopPasteboardWatch()
+        // 收键盘即销毁撤回快照
+        discardUndo()
         markedVisible = false
         // 新控制器已接管时（它的 viewWillAppear 可能先于本控制器的 viewWillDisappear），不安排断开
         guard Self.activeController === self else { return }
@@ -174,7 +185,96 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // 清空事务据此确认宿主已回传光标移动，再开始删除
+        clearOperation?.hostTextDidChange()
+        invalidateUndoIfTextChanged()
         refreshUI()
+    }
+
+    // MARK: - 退格上滑清空与撤回
+
+    /// 密码框（含 iOS 安全输入）禁止上滑清空，也绝不读取或缓存正文
+    private var canClearField: Bool { textDocumentProxy.isSecureTextEntry != true }
+
+    private func clearField() {
+        // 会话绑定：只在拿得到有效 documentIdentifier 时清空；事务每次续行与写入前都复核它没变
+        guard clearOperation == nil, canClearField, let document = textDocumentProxy.safeDocumentIdentifier else { return }
+        // 先撤掉未上屏的拼音组合（不上屏拼音，也不留残字）
+        if currentSnapshot.isComposing {
+            apply(engine.clearComposition())
+        }
+        let op = TextClearOperation(proxy: textDocumentProxy, isSessionValid: { [weak self] in
+            self?.textDocumentProxy.safeDocumentIdentifier == document
+        }) { [weak self] outcome in
+            guard let self else { return }
+            self.clearOperation = nil
+            self.clearEchoUntil = CACurrentMediaTime() + Self.clearEchoWindow
+            // 空输入框 / 空行不产生撤回快照，也不覆盖仍然有效的撤回；快照只绑定发起清空的那个输入框
+            if case .cleared(let text) = outcome, !text.isEmpty,
+               self.textDocumentProxy.safeDocumentIdentifier == document {
+                self.showUndo(text, document: document)
+            }
+            self.refreshUI()
+        }
+        clearOperation = op
+        op.start()
+    }
+
+    private func showUndo(_ text: String, document: UUID) {
+        undoExpiry?.cancel()
+        undoText = text
+        undoDocument = document
+        // DispatchTime 基于开机时长（单调时钟），不受改系统时间影响
+        let work = DispatchWorkItem { [weak self] in
+            self?.discardUndo()
+            self?.refreshUI()
+        }
+        undoExpiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoTimeout, execute: work)
+    }
+
+    private func discardUndo() {
+        undoExpiry?.cancel()
+        undoExpiry = nil
+        undoText = nil
+        undoDocument = nil
+    }
+
+    private func restoreUndo() {
+        guard clearOperation == nil, let text = undoText, let document = undoDocument else { return }
+        discardUndo()
+        if currentSnapshot.isComposing {
+            apply(engine.clearComposition())
+        }
+        // 插回前再复核：同一输入框、非密码框、无选区、光标所在段仍为空；任何一项不符就只销毁快照。
+        // 不看 hasText：多行正文里其他段落存在时它恒为 true，撤回只还原被清空的那一段
+        let p = textDocumentProxy
+        guard p.safeDocumentIdentifier == document, p.isSecureTextEntry != true, p.isCurrentParagraphEmpty else {
+            refreshUI()
+            return
+        }
+        p.insertText(text)
+        refreshUI()
+    }
+
+    /// 撤回只在被清空的段落仍保持清空后的样子时有效：换了输入框，或当前段不再为空（新打字、光标移到有字的段落），立即销毁。
+    /// 清空事务进行中及结束后片刻的回声不算外部改动。
+    private func invalidateUndoIfTextChanged() {
+        guard undoText != nil else { return }
+        // 切框 / 收键盘时宿主文档已失效，documentIdentifier 读到 nil：立即销毁，绝不跨框恢复
+        guard let document = textDocumentProxy.safeDocumentIdentifier, document == undoDocument else {
+            discardUndo()
+            return
+        }
+        guard clearOperation == nil, CACurrentMediaTime() >= clearEchoUntil else { return }
+        if !textDocumentProxy.isCurrentParagraphEmpty { discardUndo() }
+    }
+
+    /// 任何一次用户编辑（打字、退格、选词、粘贴、移光标）开始前调用：清空事务进行中时丢弃本次输入，否则销毁撤回快照。
+    private func beginEdit() -> Bool {
+        guard clearOperation == nil else { return false }
+        if undoText != nil { discardUndo() }
+        return true
     }
 
     // C2: 外接蓝牙/iPad 键盘时同样支持自定义快捷键切换小鹤双拼与全拼。
@@ -212,6 +312,11 @@ final class KeyboardViewController: UIInputViewController {
             self.handleDirectText(text)
             self.dismissClipSuggestion()
         }
+        topBar.onTapUndo = { [weak self] in self?.restoreUndo() }
+        topBar.onCloseUndo = { [weak self] in
+            self?.discardUndo()
+            self?.refreshUI()
+        }
         topBar.onCloseClipboardSuggestion = { [weak self] in self?.dismissClipSuggestion() }
         topBar.onToggleEmoji = { [weak self] in self?.togglePanel(.emoji) }
         topBar.onToggleClipboardPanel = { [weak self] in self?.togglePanel(.clipboard) }
@@ -230,7 +335,13 @@ final class KeyboardViewController: UIInputViewController {
         keyboardView.globeTarget = (self, #selector(handleInputModeList(from:with:)))
         keyboardView.canSlideCursor = { [weak self] in !(self?.currentSnapshot.isComposing ?? false) }
         keyboardView.onMoveCursor = { [weak self] delta in
-            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
+            guard let self, self.beginEdit() else { return }
+            self.textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
+        }
+        keyboardView.onClearAll = { [weak self] in self?.clearField() }
+        keyboardView.canClearAll = { [weak self] in
+            guard let self else { return false }
+            return self.clearOperation == nil && self.canClearField
         }
         keyboardView.onSelectCandidate = { [weak self] idx in self?.selectCandidate(idx) }
         keyboardView.onLoadMoreCandidates = { [weak self] in self?.loadMoreCandidates() }
@@ -301,6 +412,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleLetter(_ letter: String) {
+        guard beginEdit() else { return }
         if currentSnapshot.asciiMode {
             textDocumentProxy.insertText(letter)
             return
@@ -314,6 +426,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleDirectText(_ text: String) {
+        guard beginEdit() else { return }
         if currentSnapshot.isComposing {
             let snap = engine.commitComposition()
             apply(snap)
@@ -322,6 +435,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleBackspace() {
+        guard beginEdit() else { return }
         if currentSnapshot.isComposing {
             let res = engine.processKey(code: 0xFF08) // XK_BackSpace
             apply(res.snapshot)
@@ -331,6 +445,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleSpace() {
+        guard beginEdit() else { return }
         if currentSnapshot.isComposing {
             let res = engine.processKey(code: 0x0020) // XK_space
             apply(res.snapshot)
@@ -340,6 +455,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleReturn() {
+        guard beginEdit() else { return }
         // 拼音态回车交给 Rime（express_editor: Return → commit_raw_input），上屏原始字母，
         // 与安卓 / 桌面端一致；空格才上屏高亮候选。
         if currentSnapshot.isComposing {
@@ -351,6 +467,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func selectCandidate(_ idx: Int) {
+        guard beginEdit() else { return }
         let snap = engine.selectCandidate(at: idx)
         apply(snap)
     }
@@ -392,7 +509,8 @@ final class KeyboardViewController: UIInputViewController {
             snapshot: currentSnapshot,
             clipSuggestion: clipSuggestion,
             expanded: keyboardView.currentPage == .candidates,
-            showEmojiTabs: keyboardView.currentPage == .emoji
+            showEmojiTabs: keyboardView.currentPage == .emoji,
+            showUndo: undoText != nil
         )
         keyboardView.configure(
             asciiMode: currentSnapshot.asciiMode,

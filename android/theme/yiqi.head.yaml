@@ -13,7 +13,7 @@ style:
   comment_position: right
   comment_text_size: 12
   horizontal_gap: 5
-  vertical_gap: 9
+  vertical_gap: 10
   keyboard_padding: 2
   keyboard_padding_bottom: 3
   keyboard_padding_land: 60
@@ -30,7 +30,8 @@ style:
   key_symbol_offset_y: -0.5
   key_press_offset_x: 0
   key_press_offset_y: 0
-  keyboard_height: 216
+  # design/mobile-keyboard.json antiMistouch：对标微信输入法的舒适纵向键距（四行按键区 238dp、行距 10dp）
+  keyboard_height: 238
   keyboard_height_land: 192
   # 微信风按键气泡（design/mobile-keyboard.json behaviors.swipeUpHint / longPressPopup）：
   # 上滑副符号单字预览与长按单行多选气泡，每格 36dp、高 44dp，底边停在按键上沿上方

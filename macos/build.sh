@@ -45,5 +45,5 @@ plutil -replace 1.BundleIsRelocatable -bool NO "$B/components.plist"
 pkgbuild --quiet --root "$B/root" --component-plist "$B/components.plist" --install-location / \
   --identifier im.yiqi.app --version "$VERSION" --scripts "$ROOT/macos/pkg-scripts" "$B/yiqi.pkg"
 mkdir -p "$ROOT/dist"
-productbuild --quiet --package "$B/yiqi.pkg" "$ROOT/dist/YiQi-macOS.pkg"
+productbuild --quiet --distribution "$ROOT/macos/Distribution.xml" --package-path "$B" "$ROOT/dist/YiQi-macOS.pkg"
 echo "$ROOT/dist/YiQi-macOS.pkg"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="1">
+    <title>一炁输入法</title>
+    <!-- 安装脚本使用当前系统的 /Applications 和 /Library 绝对路径。 -->
+    <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+    <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="im.yiqi.app"/>
+        </line>
+    </choices-outline>
+    <choice id="default" title="一炁输入法"/>
+    <choice id="im.yiqi.app" title="一炁输入法" visible="false">
+        <pkg-ref id="im.yiqi.app"/>
+    </choice>
+    <pkg-ref id="im.yiqi.app" onConclusion="none">yiqi.pkg</pkg-ref>
+</installer-gui-script>

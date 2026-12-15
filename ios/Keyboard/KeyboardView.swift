@@ -209,6 +209,9 @@ final class KeyGridView: UIView {
         setNeedsLayout()
     }
 
+    /// 每行相邻两键之间的命中分界线（x）：rowSplits[ri][i] 分开第 i 与第 i+1 个键
+    private var rowSplits: [[CGFloat]] = []
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let n = CGFloat(max(rows.count, 1))
@@ -216,6 +219,7 @@ final class KeyGridView: UIView {
         let hGap = KeyboardTheme.horizontalGap
         let rowH = (bounds.height - vGap * (n - 1)) / n
         rowFrames = []
+        rowSplits = []
         for (ri, row) in rows.enumerated() {
             let y = CGFloat(ri) * (rowH + vGap)
             rowFrames.append(CGRect(x: 0, y: y - vGap / 2, width: bounds.width, height: rowH + vGap))
@@ -229,6 +233,22 @@ final class KeyGridView: UIView {
                 }
                 x += w
             }
+            rowSplits.append(Self.splits(cellRows[ri]))
+        }
+    }
+
+    /// design/mobile-keyboard.json antiMistouch：键间空隙默认按中线平分；字母键 / 空格键与功能键相邻时，
+    /// 整段空隙（含第 3 行 Shift↔Z、M↔退格之间的 spacer，底行逗号↔空格、空格↔中英之间的间隙）都归字母 / 空格，
+    /// 偏到功能键一侧才算按到 Shift、退格、中英等危险键。
+    private static func splits(_ cells: [KeyCell]) -> [CGFloat] {
+        guard cells.count > 1 else { return [] }
+        return (0..<cells.count - 1).map { i in
+            let a = cells[i], b = cells[i + 1]
+            switch (a.spec.prefersGapHits, b.spec.prefersGapHits) {
+            case (true, false): return b.frame.minX
+            case (false, true): return a.frame.maxX
+            default: return (a.frame.maxX + b.frame.minX) / 2
+            }
         }
     }
 
@@ -236,7 +256,12 @@ final class KeyGridView: UIView {
         guard !rowFrames.isEmpty, bounds.insetBy(dx: -4, dy: -12).contains(p) else { return nil }
         var ri = rowFrames.firstIndex { p.y < $0.maxY } ?? rowFrames.count - 1
         ri = max(0, min(ri, cellRows.count - 1))
-        return cellRows[ri].min { abs($0.frame.midX - p.x) - $0.frame.width / 2 < abs($1.frame.midX - p.x) - $1.frame.width / 2 }
+        let row = cellRows[ri]
+        guard !row.isEmpty else { return nil }
+        let splits = ri < rowSplits.count ? rowSplits[ri] : []
+        // 行首 / 行尾空白（如第 2 行左右 5% 缩进）归最近的首尾键
+        let i = splits.firstIndex { p.x < $0 } ?? splits.count
+        return row[min(i, row.count - 1)]
     }
 }
 
@@ -258,6 +283,10 @@ final class KeyboardView: UIView {
     var onRefreshClipboard: (() -> Void)?
     var onPasteClipboard: (() -> Void)?
     var onMoveCursor: ((Int) -> Void)?
+    /// 退格上滑清空：松手时（armed 态）调用
+    var onClearAll: (() -> Void)?
+    /// 当前输入框允许上滑清空（非密码框）
+    var canClearAll: () -> Bool = { false }
     /// 地球键使用系统标准做法：透明按钮把所有触摸事件交给 handleInputModeList(from:with:)
     var globeTarget: (target: AnyObject, action: Selector)? { didSet { installGlobeButton() } }
     var onPageChange: ((KeyboardPage) -> Void)?
@@ -309,6 +338,16 @@ final class KeyboardView: UIView {
         /// 长按多候选气泡已打开
         var popup: KeyPopupView?
         var popupCell: KeyCell?
+        /// 横滑移光标已实际移动的步数；进入横滑态但一步未动就松手时按原键点击结算
+        var slideSteps = 0
+        /// 主键盘四页退格键的手势状态（见 BackspacePhase）；其他键为 nil
+        var backspace: BackspacePhase?
+        /// 本次触摸仍可转为「清空」：单指、原始触点在退格键上、非密码框
+        var clearAllowed = false
+        /// 上滑超过 10pt 时暂停连删计时，回落后重新计时
+        var repeatPaused = false
+        var backspaceTimer: Timer?
+        var lastLocation: CGPoint
 
         init(cell: KeyCell?, start: CGPoint) {
             self.cell = cell
@@ -316,19 +355,39 @@ final class KeyboardView: UIView {
             self.start = start
             pressAnchor = start
             lastSlideX = start.x
+            lastLocation = start
         }
 
         /// 普通点击态：未上滑、未横滑移光标、未打开长按气泡
         var isPlainTap: Bool { !consumed && !sliding && swipeText == nil && popup == nil }
     }
 
+    /// design/mobile-keyboard.json behaviors.backspaceSwipeClear 的退格状态机（仅 qwerty / digits / number / symbols 四页）：
+    /// - pending：按下不删字，400ms 后转 repeating；松手删 1 字
+    /// - repeating：立即删 1 字，之后每 80ms 删 1 字（手指移出退格热区暂停）；本次触摸不再能转为清空
+    /// - armed：上滑 ≥ 24pt 且纵向 ≥ 横向 1.5 倍，弹出「清空」预览，松手清空
+    /// - cancelled：armed 后回拖 / 横移 / 多指 / 切页 / 触摸取消，零删除
+    enum BackspacePhase { case pending, repeating, armed, cancelled }
+
     // design/mobile-keyboard.json behaviors：上滑 18pt 且纵向占优 1.25 倍出副符号，回到 -8pt 以内退出；
-    // 横滑 16pt 且横向占优才移光标；长按 420ms 内位移须小于 12pt
+    // 横滑（字母键 24pt / 空格键 16pt）且横向占优才移光标；长按 420ms 内位移须小于 12pt
     private static let swipeUpTravel: CGFloat = 18
     private static let swipeUpExit: CGFloat = -8
     private static let dominance: CGFloat = 1.25
-    private static let slideTravel: CGFloat = 16
     private static let longPressSlop: CGFloat = 12
+    // antiMistouch：普通按键滑动换键须越出当前键边界横向 5.5pt 或纵向 7pt
+    private static let switchKeyHysteresisX: CGFloat = 5.5
+    private static let switchKeyHysteresisY: CGFloat = 7
+    // backspaceSwipeClear
+    private static let clearTravel: CGFloat = 24
+    private static let clearDominance: CGFloat = 1.5
+    private static let clearPauseTravel: CGFloat = 10
+    private static let clearCancelTravel: CGFloat = -8
+    private static let backspaceDelay: TimeInterval = 0.4
+    private static let backspaceInterval: TimeInterval = 0.08
+    /// 连删时手指须留在退格键（四周各外扩 8pt）以内
+    private static let backspaceHotZoneSlop: CGFloat = 8
+    static let clearLabel = "清空"
 
     private var touchStates: [ObjectIdentifier: TouchState] = [:]
     private var repeatTimer: Timer?
@@ -613,6 +672,14 @@ final class KeyboardView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
+            // 多指竞争：按着的退格不再能转为清空；已弹出「清空」预览的直接取消（零删除）
+            for st in touchStates.values where st.backspace != nil {
+                if st.backspace == .armed {
+                    cancelBackspace(st)
+                } else {
+                    st.clearAllowed = false
+                }
+            }
             // 快速连打：新手指落下时，上一根还没抬起的普通点击立即生效；已在上滑预览的直接上屏副符号；
             // 横滑移光标与已打开的长按气泡不受影响
             for st in touchStates.values where !st.consumed && !st.sliding && st.popup == nil {
@@ -636,7 +703,15 @@ final class KeyboardView: UIView {
             switch c.spec.action {
             case .backspace:
                 st.consumed = true
-                startBackspaceRepeat()
+                if currentPage.isKeyGrid {
+                    // 按下先不删字（误触可上滑反悔）；只有原始触点就在退格键上的单指手势能转为清空
+                    st.backspace = .pending
+                    st.clearAllowed = touchStates.count == 1
+                    scheduleBackspaceRepeat(st)
+                } else {
+                    // 剪贴板 / 展开候选面板底栏：纯退格
+                    startBackspaceRepeat()
+                }
             case .globe:
                 st.consumed = true
             default:
@@ -649,6 +724,11 @@ final class KeyboardView: UIView {
         for t in touches {
             guard let st = touchStates[ObjectIdentifier(t)] else { continue }
             let loc = t.location(in: self)
+            st.lastLocation = loc
+            if st.backspace != nil {
+                moveBackspace(st, to: loc)
+                continue
+            }
             if st.popup != nil {
                 updatePopup(st, at: loc)
                 continue
@@ -660,6 +740,7 @@ final class KeyboardView: UIView {
                 if delta != 0 {
                     onMoveCursor?(delta)
                     st.lastSlideX += CGFloat(delta) * step
+                    st.slideSteps += abs(delta)
                     if haptics.level != .off { slideHaptic.selectionChanged() }
                 }
                 continue
@@ -687,19 +768,26 @@ final class KeyboardView: UIView {
                 showPreview(st, text: text, over: o)
                 continue
             }
-            // C3 体验：字母键 / 空格键左右滑动平滑移动光标（锁定后不再触发上滑）
-            if let c = st.cell, c.spec.slidesCursor, abs(dx) >= Self.slideTravel,
+            // C3 体验：字母键 / 空格键左右滑动平滑移动光标（锁定后不再触发上滑）。资格按起始键判定：
+            // 字母键 24pt、空格键 16pt 起滑；起滑后再走满一步（9pt）才真正移动光标并消费原键
+            if let o = st.origin, o.spec.slidesCursor, abs(dx) >= o.spec.slideCursorTravel,
                abs(dx) > abs(dy) * Self.dominance, canSlideCursor() {
                 st.sliding = true
                 st.longPressTimer?.invalidate()
                 st.lastSlideX = loc.x
-                c.pressed = false
+                st.cell?.pressed = false
                 continue
             }
             if hypot(loc.x - st.pressAnchor.x, loc.y - st.pressAnchor.y) >= Self.longPressSlop {
                 st.longPressTimer?.invalidate()
             }
             let c = cell(at: loc)
+            // 换键滞回：手指须越出当前键边界横向 5.5pt 或纵向 7pt 才换到相邻键，压线 1pt 抖动不换键
+            if let cur = st.cell, c !== cur,
+               cur.convert(cur.bounds, to: self)
+                   .insetBy(dx: -Self.switchKeyHysteresisX, dy: -Self.switchKeyHysteresisY).contains(loc) {
+                continue
+            }
             if c !== st.cell {
                 st.cell?.pressed = false
                 st.longPressTimer?.invalidate()
@@ -724,6 +812,10 @@ final class KeyboardView: UIView {
             guard let st = touchStates.removeValue(forKey: ObjectIdentifier(t)) else { continue }
             st.longPressTimer?.invalidate()
             st.cell?.pressed = false
+            if let phase = st.backspace {
+                endBackspace(st, phase: phase, fire: fireKeys)
+                continue
+            }
             if let popup = st.popup {
                 let picked = popup.selectedIndex.map { popup.items[$0] }
                 hidePopup(st)
@@ -739,13 +831,19 @@ final class KeyboardView: UIView {
             case .backspace?:
                 if !touchStates.values.contains(where: { $0.cell?.spec.action == .backspace }) { stopBackspaceRepeat() }
             default:
-                if fireKeys && !st.consumed && !st.sliding, let c = st.cell { fire(c) }
+                if fireKeys && !st.consumed && !st.sliding, let c = st.cell {
+                    fire(c)
+                } else if fireKeys && !st.consumed && st.sliding && st.slideSteps == 0, let o = st.origin {
+                    // 进入横滑预备态但光标一步没动：不吞键，按起始键普通点击
+                    fire(o)
+                }
             }
         }
     }
 
     private func cancelAllTouches() {
         for st in touchStates.values {
+            if st.backspace != nil { cancelBackspace(st) }
             st.longPressTimer?.invalidate()
             st.cell?.pressed = false
             st.consumed = true
@@ -791,7 +889,11 @@ final class KeyboardView: UIView {
     private func showPreview(_ st: TouchState, text: String, over c: KeyCell) {
         hidePreview(st)
         let host = popupHostView
-        let v = KeyPopupView(items: [text], selectedIndex: nil, cellWidth: KeyPopupView.previewWidth, fontSize: 24)
+        // 单字副符号 46pt 宽；「清空」等双字预览加宽，不缩字也不裁切
+        let wide = text.count > 1
+        let v = KeyPopupView(items: [text], selectedIndex: nil,
+                             cellWidth: wide ? KeyPopupView.wideItemWidth : KeyPopupView.previewWidth,
+                             fontSize: wide ? 20 : 24)
         v.place(in: host, above: c.convert(c.bounds, to: host), anchorIndex: 0)
         st.preview = v
     }
@@ -835,6 +937,82 @@ final class KeyboardView: UIView {
         if case .letter? = c?.spec.action, shiftState == .once {
             shiftState = .off
             refreshDynamic()
+        }
+    }
+
+    // MARK: - 退格状态机（behaviors.backspaceSwipeClear）
+
+    /// pending 满 400ms 进入连删：立即删 1 字，之后每 80ms 删 1 字；手指移出退格热区时跳过（回到热区继续）
+    private func scheduleBackspaceRepeat(_ st: TouchState) {
+        st.backspaceTimer?.invalidate()
+        st.backspaceTimer = Timer.scheduledTimer(withTimeInterval: Self.backspaceDelay, repeats: false) { [weak self, weak st] _ in
+            guard let self, let st, st.backspace == .pending, !st.repeatPaused else { return }
+            st.backspace = .repeating
+            st.clearAllowed = false
+            self.onBackspace?()
+            st.backspaceTimer = Timer.scheduledTimer(withTimeInterval: Self.backspaceInterval, repeats: true) { [weak self, weak st] _ in
+                guard let self, let st, st.backspace == .repeating, self.isInBackspaceHotZone(st) else { return }
+                self.onBackspace?()
+            }
+        }
+    }
+
+    private func isInBackspaceHotZone(_ st: TouchState) -> Bool {
+        guard let c = st.origin else { return false }
+        return c.convert(c.bounds, to: self).insetBy(dx: -Self.backspaceHotZoneSlop, dy: -Self.backspaceHotZoneSlop)
+            .contains(st.lastLocation)
+    }
+
+    private func moveBackspace(_ st: TouchState, to loc: CGPoint) {
+        let dx = loc.x - st.start.x
+        let up = st.start.y - loc.y
+        switch st.backspace {
+        case .pending?:
+            if st.clearAllowed, up >= Self.clearTravel, up >= abs(dx) * Self.clearDominance, canClearAll() {
+                st.backspace = .armed
+                st.backspaceTimer?.invalidate()
+                st.backspaceTimer = nil
+                if let c = st.origin {
+                    showPreview(st, text: Self.clearLabel, over: c)
+                }
+                haptics.fire(.light)
+            } else if up > Self.clearPauseTravel && up > abs(dx) {
+                // 慢速上滑途中暂停连删计时，避免还没滑到清空阈值就开始连删
+                if !st.repeatPaused {
+                    st.repeatPaused = true
+                    st.backspaceTimer?.invalidate()
+                    st.backspaceTimer = nil
+                }
+            } else if st.repeatPaused && up <= Self.clearPauseTravel {
+                st.repeatPaused = false
+                scheduleBackspaceRepeat(st)
+            }
+        case .armed?:
+            // 回拖到 -8pt 以内或横向位移反超纵向：取消，本次触摸零删除
+            if -up > Self.clearCancelTravel || up < abs(dx) { cancelBackspace(st) }
+        default:
+            break
+        }
+    }
+
+    private func cancelBackspace(_ st: TouchState) {
+        st.backspaceTimer?.invalidate()
+        st.backspaceTimer = nil
+        hidePreview(st)
+        st.cell?.pressed = false
+        if st.backspace != nil { st.backspace = .cancelled }
+        st.clearAllowed = false
+    }
+
+    private func endBackspace(_ st: TouchState, phase: BackspacePhase, fire: Bool) {
+        st.backspaceTimer?.invalidate()
+        st.backspaceTimer = nil
+        hidePreview(st)
+        guard fire else { return }
+        switch phase {
+        case .pending: onBackspace?()
+        case .armed: if canClearAll() { onClearAll?() }
+        case .repeating, .cancelled: break
         }
     }
 

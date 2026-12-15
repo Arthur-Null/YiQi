@@ -35,9 +35,10 @@ enum KeyboardTheme {
     static let keyCornerRadius: CGFloat = 6
     static let clipboardPillRadius: CGFloat = 16
     static let topBarHeight: CGFloat = 42
-    static let keyHeight: CGFloat = 44
+    // design/mobile-keyboard.json antiMistouch：对标微信输入法的舒适纵向键距（键高 48pt、行距 10pt），减少跨行误触
+    static let keyHeight: CGFloat = 48
     static let horizontalGap: CGFloat = 5
-    static let verticalGap: CGFloat = 9
+    static let verticalGap: CGFloat = 10
     static let longPress: TimeInterval = 0.42
     static let clipboardSuggestionTimeout: Int64 = 100_000
 

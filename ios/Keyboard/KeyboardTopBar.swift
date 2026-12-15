@@ -12,6 +12,8 @@ final class KeyboardTopBar: UIView {
     var onToggleExpandCandidates: (() -> Void)?
     var onTapClipboardSuggestion: ((String) -> Void)?
     var onCloseClipboardSuggestion: (() -> Void)?
+    var onTapUndo: (() -> Void)?
+    var onCloseUndo: (() -> Void)?
     var onToggleEmoji: (() -> Void)?
     var onToggleClipboardPanel: (() -> Void)?
     var onDismissKeyboard: (() -> Void)?
@@ -23,6 +25,9 @@ final class KeyboardTopBar: UIView {
     private let clipIcon = UIImageView()
     private let clipLabel = UILabel()
     private let clipClose = UIButton(type: .system)
+    // 退格上滑清空后的「撤回」胶囊：外观同剪贴板气泡，显示优先级高于剪贴板建议
+    private let undoPill = UIView()
+    private let undoClose = UIButton(type: .system)
     private let rightTools = UIStackView()
     private let schemeButton = UIButton(type: .custom)
     private let composeSchemeButton = UIButton(type: .custom)
@@ -131,6 +136,8 @@ final class KeyboardTopBar: UIView {
             clipClose.heightAnchor.constraint(equalToConstant: 28),
         ])
 
+        setupUndoPill()
+
         let badgeHolder = schemeBadge(schemeButton)
 
         rightTools.axis = .horizontal
@@ -141,7 +148,7 @@ final class KeyboardTopBar: UIView {
         rightTools.addArrangedSubview(badgeHolder)
         rightTools.addArrangedSubview(iconButton(.chevronDown, label: "收起键盘", action: #selector(tapDismiss)))
 
-        for v in [settingsButton, clipPill, rightTools] as [UIView] {
+        for v in [settingsButton, clipPill, undoPill, rightTools] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             idleView.addSubview(v)
         }
@@ -158,6 +165,50 @@ final class KeyboardTopBar: UIView {
             clipPill.trailingAnchor.constraint(lessThanOrEqualTo: rightTools.leadingAnchor, constant: -6),
             clipPill.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
             clipPill.heightAnchor.constraint(equalToConstant: 32),
+
+            undoPill.leadingAnchor.constraint(equalTo: settingsButton.trailingAnchor, constant: 4),
+            undoPill.trailingAnchor.constraint(lessThanOrEqualTo: rightTools.leadingAnchor, constant: -6),
+            undoPill.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
+            undoPill.heightAnchor.constraint(equalToConstant: 32),
+        ])
+    }
+
+    /// design/mobile-keyboard.json backspaceSwipeClear.undo：clipboardPill 外观 + 品牌绿撤回图标 +「撤回」+ 右侧 ×
+    private func setupUndoPill() {
+        undoPill.backgroundColor = KeyboardTheme.pillBack
+        undoPill.layer.cornerRadius = KeyboardTheme.clipboardPillRadius
+        undoPill.isHidden = true
+        undoPill.isAccessibilityElement = false
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapUndo))
+        undoPill.addGestureRecognizer(tap)
+        let icon = UIImageView(image: Self.symbol("arrow.uturn.backward", size: 13))
+        icon.tintColor = KeyboardTheme.candidateHighlight
+        icon.contentMode = .center
+        let label = UILabel()
+        label.text = "撤回"
+        label.font = .systemFont(ofSize: 14)
+        label.textColor = KeyboardTheme.text
+        label.isAccessibilityElement = true
+        label.accessibilityLabel = "撤回清空"
+        label.accessibilityTraits = .button
+        undoClose.setImage(Self.symbol("xmark", size: 11), for: .normal)
+        undoClose.tintColor = KeyboardTheme.hint
+        undoClose.accessibilityLabel = "关闭撤回提示"
+        undoClose.addTarget(self, action: #selector(tapUndoClose), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [icon, label, undoClose])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        undoPill.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: undoPill.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: undoPill.trailingAnchor, constant: -2),
+            stack.topAnchor.constraint(equalTo: undoPill.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: undoPill.bottomAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            undoClose.widthAnchor.constraint(equalToConstant: 28),
+            undoClose.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -273,13 +324,16 @@ final class KeyboardTopBar: UIView {
         refreshBadgeBorders()
     }
 
-    func update(snapshot: QiRimeSnapshot, clipSuggestion: String?, expanded: Bool, showEmojiTabs: Bool = false) {
+    /// 显示优先级：组合候选 > 撤回 > 剪贴板建议 > 普通工具栏。撤回期间剪贴板气泡只更新内容不显示。
+    func update(snapshot: QiRimeSnapshot, clipSuggestion: String?, expanded: Bool, showEmojiTabs: Bool = false,
+                showUndo: Bool = false) {
         let badge = snapshot.schema == .flypy ? "双" : "全"
         schemeButton.setTitle(badge, for: .normal)
         composeSchemeButton.setTitle(badge, for: .normal)
 
         suggestionText = clipSuggestion
-        if let s = clipSuggestion, !s.isEmpty {
+        undoPill.isHidden = !showUndo
+        if !showUndo, let s = clipSuggestion, !s.isEmpty {
             let clean = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
             clipLabel.text = clean.count > 24 ? String(clean.prefix(24)) + "…" : clean
             clipPill.isHidden = false
@@ -349,6 +403,11 @@ final class KeyboardTopBar: UIView {
         if let s = suggestionText { onTapClipboardSuggestion?(s) }
     }
     @objc private func tapClipClose() { onCloseClipboardSuggestion?() }
+    @objc private func tapUndo() {
+        KeyHaptics.shared.fire(.light)
+        onTapUndo?()
+    }
+    @objc private func tapUndoClose() { onCloseUndo?() }
     @objc private func tapEmoji() { onToggleEmoji?() }
     @objc private func tapClipPanel() { onToggleClipboardPanel?() }
     @objc private func tapDismiss() { onDismissKeyboard?() }
