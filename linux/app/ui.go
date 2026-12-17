@@ -32,6 +32,8 @@ type uiState struct {
 	UpdateBusy        bool     `json:"updateBusy"`
 	CheckMessage      string   `json:"checkMessage"`
 	BetaUpdates       bool     `json:"betaUpdates"`
+	// AirDrop 是隔空传送页的状态（BRIDGE.md 第 7 节）
+	AirDrop *airdropView `json:"airdrop"`
 }
 
 type imGuide struct {
@@ -56,6 +58,12 @@ type uiAction struct {
 	Server  string `json:"server"`
 	Pair    string `json:"-"`
 	Enabled bool   `json:"enabled"`
+	// 隔空传送：只有 ID、令牌和名称，没有任何本地路径字段
+	DeviceID   string `json:"deviceId"`
+	TransferID string `json:"transferId"`
+	Token      string `json:"token"`
+	Name       string `json:"name"`
+	Seq        int    `json:"seq"`
 }
 
 // 设置页里的配对临时密码与快捷键 code 同名，单独解出来。

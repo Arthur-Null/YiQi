@@ -3,6 +3,8 @@ import Combine
 import SwiftUI
 
 final class Model: ObservableObject {
+    enum Page { case home, airdrop }
+    @Published var page: Page = .home
     @Published var scheme: Scheme = Rime.scheme
     @Published var status: SyncStatus = .unpaired
     @Published var pairCode: String? = Store.pairCode
@@ -21,12 +23,20 @@ final class Model: ObservableObject {
         didSet { Store.betaUpdates = betaUpdates; checkUpdate(manual: true) }
     }
     let sync = ClipboardSync()
+    // 隔空传送：常驻进程持有，关掉设置窗口照常后台收发
+    let air = AirDrop()
     private var monitor: Any?
 
     init() {
         sync.dict = DictSync()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Rime.checkDeployment() }
-        sync.onStatus = { [weak self] s in self?.status = s }
+        sync.onStatus = { [weak self] s in
+            self?.status = s
+            self?.air.connectionChanged(s)
+        }
+        sync.onAirDropProbe = { [weak self] r in self?.air.probed(r) }
+        sync.onAirDropEvent = { [weak self] e in self?.air.event(e) }
+        air.configure(pairCode.flatMap(QiKey.init(pairCode:)))
         checkUpdate()
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.checkUpdate() }
         sync.configure(pairCode.flatMap(QiKey.init(pairCode:)))
@@ -80,6 +90,7 @@ final class Model: ObservableObject {
         codeInput = ""
         message = nil
         busy = false
+        air.configure(k)
         sync.configure(k)
     }
 
@@ -127,6 +138,7 @@ final class Model: ObservableObject {
         stopInvite()
         Store.pairCode = nil
         pairCode = nil
+        air.configure(nil)
         sync.configure(nil)
     }
 
@@ -151,6 +163,17 @@ final class Model: ObservableObject {
         recording = false
         if let m = monitor { NSEvent.removeMonitor(m) }
         monitor = nil
+    }
+
+    /// 打开隔空传送页：已连上就立即对账；还没探测过能力就补探一次。
+    func openAirDropPage() {
+        if air.phase == .ok { air.refresh() } else if pairCode != nil, status == .connected { air.retry(sync) }
+    }
+
+    /// 「关联我的其他设备 → 去关联」：复用 6 位临时密码流程；未入组时回到设置页填写服务器地址。
+    func linkOtherDevice() {
+        page = .home
+        if pairCode != nil, inviteCode == nil { startInvite() }
     }
 
     func resetHotkey() {
@@ -203,6 +226,34 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        if model.page == .airdrop {
+            AirDropView(model: model, air: model.air)
+        } else {
+            home
+        }
+    }
+
+    private var airDropEntry: some View {
+        Button { model.page = .airdrop } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15))
+                    .foregroundStyle(QiColor.accent)
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QiColor.accentSoft))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("隔空传送")
+                    Text("把文件发到同组的手机或另一台电脑").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var home: some View {
         VStack(alignment: .leading, spacing: 18) {
             if let u = model.update {
                 Card {
@@ -293,6 +344,8 @@ struct SettingsView: View {
                         Text(m).font(.callout).foregroundStyle(QiColor.warning).fixedSize(horizontal: false, vertical: true)
                     }
                     note("复制的文字和学到的新词会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴、直接出词。")
+                    Divider()
+                    airDropEntry
             }
             HStack(spacing: 8) {
                 Spacer()

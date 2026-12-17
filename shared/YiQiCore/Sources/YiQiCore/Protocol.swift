@@ -7,7 +7,7 @@ public enum QiProtocolLimits {
     public static let maxFrame = 4 << 20
 }
 
-public struct QiKey {
+public struct QiKey: Sendable {
     public let server: URL
     public let raw: Data
 
@@ -42,7 +42,7 @@ public struct QiKey {
 
     public var verifier: String { Data(SHA256.hash(data: Data(authToken.utf8))).base64URL }
 
-    private func derive(_ label: String) -> Data {
+    func derive(_ label: String) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: SymmetricKey(data: raw)))
     }
 

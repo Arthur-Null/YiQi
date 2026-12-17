@@ -2,8 +2,9 @@ import AppKit
 import Combine
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let model = Model()
     var window: NSWindow?
 
@@ -17,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // C2: 输入法下拉菜单里的「一炁输入法设置…」通过这个通知打开设置窗口
         DistributedNotificationCenter.default().addObserver(forName: .init("im.yiqi.app.openSettings"), object: nil,
                                                             queue: .main) { [weak self] _ in self?.openSettings() }
+        // 输入法下拉菜单里的「隔空传送…」
+        DistributedNotificationCenter.default().addObserver(forName: .init("im.yiqi.app.openAirDrop"), object: nil,
+                                                            queue: .main) { [weak self] _ in self?.openAirDrop() }
+        AirDrop.setUpNotifications(delegate: self)
+        if CommandLine.arguments.contains("--airdrop") { model.page = .airdrop } // 菜单打开时 YiQi 还没运行：启动后直接进隔空传送页
         let background = CommandLine.arguments.contains("--background")
         if first || !ready || model.pairCode == nil || !background {
             FileManager.default.createFile(atPath: Store.dir.appendingPathComponent("welcomed").path, contents: nil)
@@ -46,6 +52,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openSettings()
         return true
+    }
+
+    func openAirDrop() {
+        model.page = .airdrop
+        openSettings()
+    }
+
+    // 「文件已保存」通知：前台也显示横幅；点通知或「在访达中显示」都在访达中选中文件
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        AirDrop.handle(response)
+        completionHandler()
     }
 
     func openSettings() {

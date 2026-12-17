@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"qi/sync/relay"
 )
@@ -62,11 +63,25 @@ func main() {
 		data := fs.String("data", "/var/lib/yiqi-relay", "")
 		// C4, C7: 监听地址由部署者指定，公网域名与 TLS 由部署者自己的隧道或反向代理提供
 		listen := fs.String("listen", "127.0.0.1:40566", "")
+		l := relay.DefaultLimits()
+		fs.BoolVar(&l.Enabled, "airdrop", l.Enabled, "启用隔空传送")
+		fs.Int64Var(&l.GroupBytes, "group-bytes", l.GroupBytes, "单组密文配额")
+		fs.Int64Var(&l.TotalBytes, "total-bytes", l.TotalBytes, "全局密文配额")
+		fs.Int64Var(&l.ReserveBytes, "reserve-bytes", l.ReserveBytes, "最低磁盘保留空间")
+		fs.IntVar(&l.GroupStreams, "group-streams", l.GroupStreams, "单组并发流")
+		fs.IntVar(&l.TotalStreams, "total-streams", l.TotalStreams, "全局并发流")
+		fs.IntVar(&l.Devices, "group-devices", l.Devices, "每组设备数")
+		fs.IntVar(&l.Transfers, "group-transfers", l.Transfers, "每组传送和回执数")
+		fs.DurationVar(&l.TTL, "file-ttl", l.TTL, "已发布文件保留时间")
+		fs.DurationVar(&l.StreamIdle, "stream-idle", l.StreamIdle, "数据流空闲超时")
+		header := fs.Duration("header-timeout", 10*time.Second, "读取请求头超时")
+		idle := fs.Duration("idle-timeout", 90*time.Second, "连接空闲超时")
 		fs.Parse(os.Args[2:])
-		s, err := relay.New(*data)
+		s, err := relay.NewWithLimits(*data, l)
 		if err != nil {
 			log.Fatal(err)
 		}
-		log.Fatal(http.ListenAndServe(*listen, s.Handler()))
+		srv := &http.Server{Addr: *listen, Handler: s.Handler(), ReadHeaderTimeout: *header, IdleTimeout: *idle, ReadTimeout: l.StreamIdle, WriteTimeout: l.StreamIdle, MaxHeaderBytes: 32 << 10}
+		log.Fatal(srv.ListenAndServe())
 	}
 }

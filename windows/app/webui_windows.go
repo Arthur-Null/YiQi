@@ -38,6 +38,7 @@ type webUI struct {
 	pendingState []byte
 	pendingForce []string
 	outbox       []string // 页面发来、待转给主进程的动作（不在 WebView2 事件回调里直接跨进程发送）
+	nativeOutbox [][]byte // 原生拖放取得的文件，待转给主进程（copyPicked）
 	contentCSS   float64
 	debug        bool
 	startURL     string
@@ -157,9 +158,19 @@ func (ui *webUI) embed(uiDir string) {
 	ui.chromium = c
 	c.DataPath = webViewDataDir() // 不能写在只读的 Program Files 安装目录下
 	c.SetErrorCallback(func(error) {})
-	c.MessageCallback = func(message string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+	onMessage := func(message string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
 		ui.outbox = append(ui.outbox, message)
 		procPostMessageW.Call(ui.hwnd, wmUIDispatch, 0, 0)
+	}
+	c.MessageCallback = onMessage
+	// 隔空传送拖放：页面用 postMessageWithAdditionalObjects 把 File 对象交给 WebView2，路径由运行时给出。
+	// 新版运行时对普通 postMessage 也可能带一个空的附加对象集合并走到这里，所以只有 airdropDrop 走拖放，其余照常转发。
+	c.MessageWithAdditionalObjectsCallback = func(message string, sender *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		if act, ok := parseUIAction([]byte(message)); ok && act.Action == "airdropDrop" {
+			ui.onDropMessage(message, args)
+			return
+		}
+		onMessage(message, sender, args)
 	}
 	// 页面进程崩溃：重新加载设置页，页面会再发 ready 拿完整快照
 	c.ProcessFailedCallback = func(*edge.ICoreWebView2, *edge.ICoreWebView2ProcessFailedEventArgs) {
@@ -217,6 +228,10 @@ func fileURL(p string) string {
 // ---------- 页面 → 主进程 ----------
 
 func (ui *webUI) dispatchOutbox() {
+	for _, b := range ui.nativeOutbox {
+		sendCopyData(ui.host, ui.hwnd, copyPicked, b, 5000)
+	}
+	ui.nativeOutbox = nil
 	msgs := ui.outbox
 	ui.outbox = nil
 	for _, m := range msgs {
@@ -234,6 +249,11 @@ func (ui *webUI) dispatchOutbox() {
 			ui.contentCSS = act.Height
 			ui.fitContent()
 			ui.logScale("contentSize")
+		case "airdropPick":
+			ui.pickAndForward(act.DeviceID) // 系统文件对话框在子进程里弹，路径不经过页面
+		case "airdropDrop":
+			// 不带文件对象的拖放消息（旧版 WebView2 运行时）不可信，不转发；提示改用按钮
+			ui.pageNote("当前系统组件不支持拖放发送，请点「传文件」选择文件")
 		default:
 			ui.pendingForce = append(ui.pendingForce, forcedKeys(act.Action)...)
 			sendCopyData(ui.host, ui.hwnd, copyAction, []byte(m), 5000)

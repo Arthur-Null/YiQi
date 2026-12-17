@@ -344,6 +344,19 @@ patch("app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt",
       '                startActivity(android.content.Intent(requireContext(), com.osfans.trime.qi.QiSyncActivity::class.java))\n'
       '            }\n')
 
+# 隔空传送（docs/SPEC_UX.md §4）：用户发起的上传 / 接收由 dataSync 前台服务承载，传完即停
+patch("app/src/main/AndroidManifest.xml",
+      '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n',
+      '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+      '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
+      '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n')
+patch("app/src/main/AndroidManifest.xml",
+      '        <activity\n            android:name=".qi.QiSyncActivity"\n            android:launchMode="singleTop"\n            android:exported="false" />\n\n',
+      '        <activity\n            android:name=".qi.QiSyncActivity"\n            android:launchMode="singleTop"\n            android:exported="false" />\n\n'
+      '        <activity\n            android:name=".qi.QiAirdropActivity"\n            android:launchMode="singleTop"\n            android:exported="false" />\n\n'
+      '        <service\n            android:name=".qi.QiAirdropService"\n            android:exported="false"\n'
+      '            android:foregroundServiceType="dataSync" />\n\n')
+
 # C2: 设置首页只保留普通用户需要的条目，去掉 Rime / 同文底层技术项（含顶部部署与开发者菜单）
 for indent, route, title, icon in [
     ("            ", "SchemaList", "schemata", "ic_round_view_list_24"),
@@ -1017,6 +1030,12 @@ patch(IMS,
       "        }\n"
       "        val (useVirtualKeyboard, useCandidatesView) =\n"
       "            inputDeviceManager.evaluateOnStartInputView(attribute, this)\n")
+
+# QA F17：无编辑器焦点时（如 Gboard 在用、切回一炁再开系统设置）补建键盘，currentInputEditorInfo 为 null，
+# 上游 replaceInputViews 直接把它传给 updateEnterKeyLabel 读 inputType 而崩溃。为 null 时跳过回车标签，等 onStartInputView 再更新。
+patch(IMS,
+      "        inputView?.updateEnterKeyLabel(currentInputEditorInfo)\n",
+      "        currentInputEditorInfo?.let { inputView?.updateEnterKeyLabel(it) }\n")
 
 # F12: 连打 rollover（同 iOS KeyboardView.touchesBegan）：A 键未抬起时 B 键按下，A 若还是普通按下态
 # （没弹长按气泡、没进横滑移光标、不是退格等连发键、不是 Shift 等修饰键），立即取消 A 的长按计时并按普通点击结算

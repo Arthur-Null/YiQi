@@ -99,3 +99,59 @@ index.html?state=unpaired|connected|inviting|offline|update|guide&theme=light|da
 - **深浅色**：页面跟随 `prefers-color-scheme`，系统切换时给 `<html>` 打 `data-sys` 标记强制重新计算样式；按钮和输入框已关闭原生控件外观。宿主能读到系统深浅色（GtkSettings `gtk-application-prefer-dark-theme` / 桌面门户 `color-scheme`，Windows 注册表 `AppsUseLightTheme`）时，建议通过 `theme` 字段显式下发，变化时再发一次。
 - **窗口关闭**：关窗只隐藏窗口（后台继续同步）；若宿主选择销毁 WebView，重新打开时会重新收到 `ready`，再发一次完整快照即可。
 
+## 7. 隔空传送（F17A，SPEC_UX §4 / SPEC_PROTOCOL §5）
+
+设置页首页「剪贴板与词库同步」卡片底部的「隔空传送」入口打开二级页（`‹ 返回` + 标题「隔空传送」）。页面只负责展示与发出语义动作，收发、加解密、保存与通知全部在常驻宿主进程里完成：关掉设置窗口照常后台收发。
+
+### 7.1 安全边界（硬约束）
+
+- **页面永远不传本地路径，宿主也永远不接受页面给的路径。** 桥上只有设备 ID、传送 ID、确认令牌、进度与展示用文字。
+- 要发送的文件只来自原生宿主：
+  - Windows：`airdropPick` 在设置窗口子进程里弹系统文件对话框（`GetOpenFileNameW`）；拖放由页面调用 `chrome.webview.postMessageWithAdditionalObjects(<airdropDrop JSON>, [File])`，宿主从 `ICoreWebView2File.Path` 取路径（运行时根据用户真实拖放给出，脚本伪造不了）。路径经 `WM_COPYDATA` kind `copyPicked`（0x59510004）交给主进程，主进程只接受来自自己设置窗口子进程句柄的消息；页面普通消息里的 `airdropDrop` 一律丢弃。
+  - Linux：`airdropPick` 由 yiqi-ui 弹 `GtkFileChooserNative`；拖放在 WebView 的 `drag-data-received` 里先截下原生 URI 列表，页面松手发 `airdropDrop{deviceId}` 时才配对使用。路径经守护进程 RPC `{"cmd":"airdrop_send","to","path","drop"}` 交出；页面动作只能走 `{"cmd":"ui"}`，构造不出这条命令。
+- 要定位的已保存文件只按传送 ID 在宿主本地记录里查（`airdropReveal{transferId}`）。
+
+### 7.2 宿主 → 页面：`airdrop` 字段
+
+```js
+airdrop: {
+  phase: 'unpaired' | 'checking' | 'ok' | 'upgrade' | 'auth' | 'network',
+  message: '',                       // 宿主提示（网络原因、拒绝原因等）
+  self: { id, name, formFactor },    // 本机（「本机」标记，可改名，不能发给自己）
+  renameSeq: 0, renameError: '',     // 改名结果：seq 与页面发出的一致时才显示错误
+  devices: [{ id, name, formFactor: 'desktop'|'mobile'|'tablet', online, lastSeenAt /* ms */, valid }],
+  inbox:   [{ id, peerName, fileName, size, expiresAt, state, bytes, total, error, canReject, canCancel, canRetry }],
+  records: [{ id, dir: 'out'|'in', peerName, fileName, size, time, state, bytes, total, error,
+              canCancel, canRetry, canReveal, canReject }],
+  pending: { token, deviceName, fileName, size } | null,   // 拖放后待确认的发送
+}
+```
+
+- 设备已按「在线优先，再按最近活跃倒序」排好；`valid: false` 表示资料无法验证，页面显示「未知设备」并禁用发送。
+- 发出状态：`sending` 发送中 / `waiting` 等待对方接收 / `received` 对方已接收（只在收到 `received` 回执后）/ `cancelled` / `rejected` / `expired` / `failed`。
+- 收到状态：`ready` 待接收 / `receiving` 接收中 / `verifying` 正在校验 / `savedPending` 已保存，等待确认 / `saved` 已保存 / `cancelled` / `rejected` / `expired` / `failed`。
+- `phase` 对应提示：`unpaired`「请先加入同步组，才能向其他设备传文件」+「去关联」；`upgrade`「当前中转服务器暂不支持隔空传送，请升级中转服务后重试」+「重新检查」；`auth` 认证失效；`network` 网络异常（列表仍显示最近一次结果）。
+
+### 7.3 页面 → 宿主：动作
+
+| action | 参数 | 说明 |
+| --- | --- | --- |
+| `airdropOpen` | — | 进入页面，宿主立即对账 |
+| `airdropRetry` | — | 「重新检查 / 重试」：重新探测能力并对账 |
+| `airdropPick` | `deviceId` | 「传文件」：宿主弹原生单文件选择器，取消不建任务 |
+| `airdropDrop` | `deviceId` | 文件落在设备行上（文件本身走原生通道，见 7.1）；宿主核对后下发 `pending` 让页面确认 |
+| `airdropConfirmSend` / `airdropDismissSend` | `token` | 确认 / 放弃拖放发送 |
+| `airdropCancel` | `transferId` | 取消发送（页面先二次确认）或取消本地下载 |
+| `airdropReject` | `transferId` | 拒收，中转副本随即删除（页面先二次确认） |
+| `airdropRetryTransfer` | `transferId` | 发送失败用原文件重发；接收失败立即重收 |
+| `airdropReveal` | `transferId` | 在资源管理器 / 文件管理器中定位已保存文件 |
+| `airdropRemoveDevice` | `deviceId` | 从列表移除（不撤销同步资格，重新上线后再次出现） |
+| `airdropRename` | `name`, `seq` | 改本机名称：去首尾空白后 1–128 字节、无控制字符 |
+
+「关联我的其他设备 → 去关联」沿用 `startInvite`（已入组）或回首页填写服务器地址（未入组）。
+
+### 7.4 宿主行为
+
+- 收件全自动：收到 `file-ready`、启动与重连时，把 ready 的文件流式下载、校验、解密，保存到下载目录下的 `YiQi` 文件夹（Windows 取 Known Folder `FOLDERID_Downloads`，Linux 取 XDG `XDG_DOWNLOAD_DIR`，缺省 `~/Downloads`），然后确认并发系统通知「文件已保存到下载目录中的 YiQi 文件夹」，点击可在资源管理器 / 文件管理器中定位。
+- 发送前宿主侧核对：只接受单个普通文件（文件夹或多个文件 →「一次只能发送一个文件」），不超过 100 MiB（恰好 104857600 字节允许）。
+- 浏览器预览：`index.html?state=airdrop&view=airdrop`（另有 `airdropUpgrade`）。

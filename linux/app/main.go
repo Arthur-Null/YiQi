@@ -35,6 +35,10 @@ type rpcReq struct {
 	Code   string   `json:"code,omitempty"`
 	Manual bool     `json:"manual,omitempty"`
 	Beta   bool     `json:"beta,omitempty"`
+	// airdrop_send：yiqi-ui 用 GtkFileChooserNative / 原生拖放选中文件后发来（页面动作只能走 cmd "ui"，带不了路径）
+	To   string `json:"to,omitempty"`
+	Path string `json:"path,omitempty"`
+	Drop bool   `json:"drop,omitempty"`
 	// UI 是设置页 desktop-ui 发来的原始动作 JSON（cmd 为 "ui" 时），见 desktop-ui/BRIDGE.md 第 3 节。
 	UI json.RawMessage `json:"ui,omitempty"`
 }
@@ -63,6 +67,8 @@ type stateResp struct {
 	Framework     string        `json:"framework"`
 	// UI 是按 desktop-ui/BRIDGE.md 字段名整理好的快照，yiqi-ui 直接交给 window.yiqiRender。
 	UI uiState `json:"ui"`
+	// AirdropNotice 是最近一次「文件已保存」，yiqi-ui 看到 seq 变大就弹系统通知
+	AirdropNotice airdropNotice `json:"airdrop_notice"`
 }
 
 type Daemon struct {
@@ -90,6 +96,16 @@ type Daemon struct {
 
 	imReady     bool
 	imCheckedAt time.Time
+
+	// 隔空传送：守护进程常驻持有，关掉设置窗口不影响后台收发
+	air    *airdropHost
+	notice airdropNotice
+}
+
+type airdropNotice struct {
+	Seq  int    `json:"seq"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func newDaemon() *Daemon {
@@ -108,6 +124,15 @@ func newDaemon() *Daemon {
 	d.ctx = ctx
 	d.cancel = cancel
 	d.pairCode = store.PairCode()
+	d.air = newAirdropHost(ctx, "linux", dataDir(), filepath.Join(downloadsDir(), "YiQi"), store.DeviceID())
+	d.air.saved = func(id, name string) {
+		d.mu.Lock()
+		d.notice = airdropNotice{d.notice.Seq + 1, id, name}
+		d.mu.Unlock()
+	}
+	d.air.reveal = revealInFileManager
+	d.air.setPairing(d.pairCode)
+	syncer.AirDrop = d.air.clientHost()
 	syncer.OnClip = func(c protocol.Clip) {
 		d.mu.Lock()
 		d.lastClip = c.Text
@@ -133,6 +158,7 @@ func (d *Daemon) snapshot(errMsg string) stateResp {
 	updBusy := d.updateBusy
 	checkMsg := d.checkMessage
 	hkErr := d.hotkeyError
+	notice := d.notice
 	d.mu.Unlock()
 	imReady := d.imReadyCached()
 
@@ -195,6 +221,8 @@ func (d *Daemon) snapshot(errMsg string) stateResp {
 	if !imReady {
 		resp.UI.IMGuide = guideFor(d.framework)
 	}
+	resp.UI.AirDrop = d.air.view(paired, st == client.StatusConnected)
+	resp.AirdropNotice = notice
 	return resp
 }
 
@@ -389,6 +417,16 @@ func (d *Daemon) handleReq(req rpcReq) stateResp {
 	case "join", "register":
 		d.pair(req.Cmd == "register", req.Server, req.Code)
 		return d.snapshot("")
+	case "airdrop_send":
+		// 只由 yiqi-ui 的原生文件选择器 / 原生拖放发出；路径必须是绝对路径，文件本身在 airdropHost 里再核对
+		if req.Path != "" && filepath.IsAbs(req.Path) {
+			if req.Drop {
+				d.air.prepareDrop(req.To, req.Path)
+			} else {
+				d.air.send(req.To, req.Path)
+			}
+		}
+		return d.snapshot("")
 	case "start_invite":
 		if err := d.startInvite(); err != nil {
 			return d.snapshot(err.Error())
@@ -465,6 +503,9 @@ func (d *Daemon) handleUI(a uiAction) {
 		d.mu.Lock()
 		d.imCheckedAt = time.Time{}
 		d.mu.Unlock()
+	default:
+		// 隔空传送动作；airdropPick / airdropDrop 在 yiqi-ui 里换成原生文件选择，不会带路径到这里
+		d.air.handleAction(a.Action, a.DeviceID, a.TransferID, a.Token, a.Name, a.Seq)
 	}
 }
 
@@ -505,6 +546,7 @@ func (d *Daemon) pair(register bool, server, code string) {
 		}
 		d.mu.Unlock()
 		if err == nil {
+			d.air.setPairing(pairCode)
 			d.syncer.Configure(pairCode)
 		}
 	}()
@@ -529,6 +571,7 @@ func (d *Daemon) leave() {
 	d.pairCode = ""
 	d.message = ""
 	d.mu.Unlock()
+	d.air.setPairing("")
 	d.syncer.Configure("")
 }
 

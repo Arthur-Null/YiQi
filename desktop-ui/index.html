@@ -96,6 +96,11 @@
 
       <p class="message" id="syncMessage" role="status" hidden></p>
       <p class="note">复制的文字和学到的新词会在本机加密后，经你的服务器同步到同组的其他设备，在那里直接粘贴、直接出词。</p>
+      <button class="entry" id="airdropEntry" type="button">
+        <span class="entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></span>
+        <span class="entry-text"><span>隔空传送</span><span class="note">把文件发到同组的手机或另一台电脑</span></span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </button>
     </section>
 
     <!-- 5. 底部状态栏 -->
@@ -107,6 +112,67 @@
       <button class="btn small" id="checkBtn" type="button">检查更新</button>
     </footer>
   </main>
+
+  <!-- 隔空传送页（desktop-ui/BRIDGE.md 第 7 节；对齐 macOS 基准） -->
+  <main class="page" id="airdropPage" hidden>
+    <header class="nav">
+      <button class="nav-back" id="airdropBack" type="button" aria-label="返回">‹ 返回</button>
+      <h1 class="nav-title" id="airdropTitle" tabindex="-1">隔空传送</h1>
+      <span class="nav-side" aria-hidden="true"></span>
+    </header>
+
+    <!-- 不可用：未配对 / 中转服务器不支持 / 认证失效 / 网络异常 -->
+    <section class="card notice" id="airdropBlocked" hidden>
+      <p class="notice-text" id="airdropBlockedText"></p>
+      <div class="row">
+        <button class="btn primary" id="airdropBlockedBtn" type="button"></button>
+      </div>
+    </section>
+    <p class="message" id="airdropMessage" role="status" hidden></p>
+
+    <div class="stack" id="airdropMain" hidden>
+      <h2 class="section-title">我的设备</h2>
+      <section class="card list" id="deviceCard">
+        <div id="deviceList"></div>
+        <div class="device-row link-row">
+          <span class="device-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="2.5" y="7" width="19" height="13" rx="1.5"/><path d="M8 24h8M12 20v4"/><rect x="23" y="11" width="7" height="13" rx="1.5"/></svg></span>
+          <span class="device-text"><span class="device-name">关联我的其他设备</span></span>
+          <button class="pill" id="linkBtn" type="button">去关联</button>
+        </div>
+      </section>
+      <p class="note" id="deviceHint" hidden></p>
+
+      <h2 class="section-title">待接收文件</h2>
+      <section class="card list" id="inboxCard">
+        <div id="inboxList"></div>
+        <p class="empty" id="inboxEmpty">暂无待接收文件</p>
+      </section>
+
+      <h2 class="section-title">传送记录</h2>
+      <section class="card list" id="recordCard">
+        <div id="recordList"></div>
+        <p class="empty" id="recordEmpty">暂无传送记录</p>
+      </section>
+      <p class="note">收到的文件自动保存到下载目录中的 YiQi 文件夹。文件经你的服务器加密中转，默认保留 24 小时。</p>
+    </div>
+  </main>
+
+  <!-- 设备行「更多」菜单 -->
+  <div class="menu" id="deviceMenu" role="menu" hidden>
+    <button type="button" role="menuitem" id="menuRemove">从列表移除</button>
+  </div>
+
+  <!-- 隔空传送通用确认框 -->
+  <div class="overlay" id="airDialog" hidden>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="airDialogTitle" aria-describedby="airDialogBody">
+      <h2 class="title" id="airDialogTitle"></h2>
+      <p class="note" id="airDialogBody"></p>
+      <div class="row end">
+        <button class="btn" id="airDialogCancel" type="button">取消</button>
+        <button class="btn primary" id="airDialogOk" type="button"></button>
+      </div>
+    </div>
+  </div>
 
   <!-- 退出同步组二次确认 -->
   <div class="overlay" id="confirmLeave" hidden>

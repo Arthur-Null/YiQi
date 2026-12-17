@@ -210,7 +210,8 @@ type Syncer struct {
 	OnStatus   func(Status)
 	OnClip     func(protocol.Clip)
 	// Dict C9: 用户词库同步；为空表示这台设备不同步词库。
-	Dict *DictSync
+	Dict    *DictSync
+	AirDrop *Host
 
 	mu            sync.Mutex
 	server        string
@@ -410,6 +411,11 @@ func (s *Syncer) Start(ctx context.Context) {
 			dict.loop(runCtx, conn, k, s.DeviceID)
 		}()
 
+		var events chan protocol.Event
+		if s.AirDrop != nil {
+			events = make(chan protocol.Event, 16)
+			go s.AirDrop.run(runCtx, srv, s.DeviceID, k, conn, events)
+		}
 		pingDone := make(chan struct{})
 		go func() {
 			defer close(pingDone)
@@ -441,6 +447,14 @@ func (s *Syncer) Start(ctx context.Context) {
 				continue
 			}
 			switch f.T {
+			case "devices-changed", "file-ready", "file-received", "file-cancelled":
+				var ev protocol.Event
+				if events != nil && protocol.DecodeJSON(data, &ev) == nil && (ev.T == "devices-changed" || protocol.TransferID.MatchString(ev.TransferID)) {
+					select {
+					case events <- ev:
+					default:
+					}
+				}
 			case "clip":
 				clip, oerr := k.Open(f)
 				if oerr == nil {

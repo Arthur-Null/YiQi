@@ -23,15 +23,23 @@ final class AppModel: ObservableObject {
         didSet { QiStore.betaUpdates = betaUpdates; checkUpdate(manual: true) }
     }
 
-    let sync = QiClipboardSync()
+    // 主 App 是隔空传送宿主（role: .host）；键盘扩展不传 role，不会误报在线
+    let sync = QiClipboardSync(role: .host)
+    let air = AirDropModel()
     private var inviteExpiry: DispatchWorkItem?
 
     init() {
         QiStore.prepareRimeData()
         refreshKeyboardEnabled()
-        sync.onStatus = { [weak self] s in self?.status = s }
+        sync.onStatus = { [weak self] s in
+            self?.status = s
+            self?.air.connectionChanged(s)
+        }
+        sync.onAirDropProbe = { [weak self] r in self?.air.probed(r) }
+        sync.onAirDropEvent = { [weak self] e in self?.air.event(e) }
         let key = pairCode.flatMap(QiKey.init(pairCode:))
         attachDict(key)
+        air.configure(key)
         sync.configure(key)
         checkUpdate()
     }
@@ -46,6 +54,12 @@ final class AppModel: ObservableObject {
         expireInviteIfNeeded()
         sync.ensureConnected()
         sync.syncLocalPasteboardIfNeeded()
+        openAirDrop() // 回前台自动对账，高亮新到的待接收文件
+    }
+
+    /// 打开隔空传送页 / 回前台：已连上就立即对账；还没探测过能力就补探一次。
+    func openAirDrop() {
+        if air.phase == .ok { air.refresh() } else if pairCode != nil, status == .connected { air.retry(sync) }
     }
 
     func refreshKeyboardEnabled() {
@@ -66,6 +80,7 @@ final class AppModel: ObservableObject {
         codeInput = ""
         message = nil
         busy = false
+        air.configure(k)
         sync.configure(k)
     }
 
@@ -121,6 +136,7 @@ final class AppModel: ObservableObject {
         stopInvite()
         QiStore.pairCode = nil
         pairCode = nil
+        air.configure(nil)
         sync.configure(nil)
         attachDict(nil)
     }

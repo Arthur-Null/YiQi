@@ -57,7 +57,8 @@ private final class IOSSyncStorage: QiSyncStorage {
     }
 }
 final class QiClipboardSync: YiQiCore.QiClipboardSync, @unchecked Sendable {
-    init(deviceID: String = QiStore.deviceID) {
-        super.init(clipboard: IOSClipboard(), storage: IOSSyncStorage(deviceID: deviceID))
+    /// role 只有主 App 传 .host（隔空传送宿主）；键盘扩展不传，保持 nil：不发 hello、不协商 airdrop-v1，行为与以前完全一致。
+    init(deviceID: String = QiStore.deviceID, role: QiAirDropRole? = nil) {
+        super.init(clipboard: IOSClipboard(), storage: IOSSyncStorage(deviceID: deviceID), role: role)
     }
 }

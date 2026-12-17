@@ -67,7 +67,7 @@ func TestStateDiff(t *testing.T) {
 	first := d.Patch(full, nil)
 	var m map[string]any
 	_ = json.Unmarshal(first, &m)
-	if len(m) != 22 {
+	if len(m) != 23 { // 含隔空传送的 airdrop 字段
 		t.Fatalf("first patch should be a full snapshot, got %d fields", len(m))
 	}
 	if p := d.Patch(full, nil); p != nil {

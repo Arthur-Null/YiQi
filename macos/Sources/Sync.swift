@@ -76,7 +76,7 @@ final class ClipboardSync: YiQiCore.QiClipboardSync, @unchecked Sendable {
     private var wakeObserver: NSObjectProtocol?
     init(pasteboard: NSPasteboard = .general, deviceID: String = Store.deviceID) {
         super.init(clipboard: MacClipboard(pasteboard), storage: MacSyncStorage(deviceID: deviceID),
-                   initialChangeCount: pasteboard.changeCount, pingInterval: 30)
+                   initialChangeCount: pasteboard.changeCount, pingInterval: 30, role: .host)
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             self?.syncLocalPasteboardIfNeeded()
         }

@@ -64,6 +64,20 @@
 | `tests/vectors/`, `tests/rime/` | **Backend** | 跨端协议测试向量、Rime 回归测试 |
 | `verify/`（新建） | **Leader / QA 子代理** | 实机/模拟器验收脚本与基线归档（验收由独立 `huddle spawn codex` 子代理执行） |
 
+### 3.1 隔空传送（AirDrop）V1 模块归属
+
+按 [协议 §5](SPEC_PROTOCOL.md) 与 [体验 §4](SPEC_UX.md) 新增下列职责。HTTPS 承载分块密文与定向收件箱，现有 WS 仅为本功能发送轻信令。沿用同组互信，提交后默认暂存 24 小时，校验保存并 ACK 后立即删密文。
+
+| 模块位置 | 主责角色 | 新增职责 |
+| --- | --- | --- |
+| `sync/relay/` | Backend | 能力协商、设备目录、在线状态、传送状态机、组隔离、配额与回收 |
+| `sync/protocol/`、`sync/client/`、`shared/YiQiCore/`、`android/overlay/` 中的 Kotlin 协议模块、`tests/vectors/airdrop.json` | Backend | Go、Swift、Kotlin 资料与信封、流式分块加解密、HTTP 客户端、对账和互操作向量 |
+| `macos/Sources/`、`windows/app/`、`linux/app/` 的伴侣任务模块 | Backend | 常驻收发、自动安全落盘、ACK 与通知，设置窗只读状态和发动作 |
+| `macos/Sources/Settings.swift`、`desktop-ui/`、Windows/Linux 原生界面壳 | Frontend | 桌面独立页、选文件、拖放与定位文件 |
+| `android/overlay/` 与 `ios/App/` 的主应用页面和保存适配器 | Frontend | 前台查收、点击保存、系统选择器、权限与导出，向任务模块报告保存结果 |
+
+传送任务只由桌面伴侣或移动主 App 持有。键盘扩展、输入法核心和已有剪贴板、词库数据流保持原样。
+
 ---
 
 ## 4. 分阶段执行路线图

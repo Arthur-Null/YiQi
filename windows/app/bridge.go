@@ -17,6 +17,7 @@ const (
 	copyHello  = 0x59510001 // 子进程 → 主进程：窗口已建好，wParam 为子进程窗口句柄
 	copyAction = 0x59510002 // 子进程 → 主进程：页面发来的动作 JSON（BRIDGE.md 第 3 节）
 	copyReady  = 0x59510003 // 子进程 → 主进程：页面已加载并发出 ready
+	copyPicked = 0x59510004 // 子进程原生代码 → 主进程：文件对话框选中 / WebView2 拖放的文件（隔空传送，页面无法发出）
 	copyState  = 0x59510010 // 主进程 → 子进程：完整状态快照 JSON（BRIDGE.md 第 2 节，不含 theme）
 	copyShow   = 0x59510011 // 主进程 → 子进程：显示窗口并重发完整快照
 	copyQuit   = 0x59510012 // 主进程 → 子进程：主进程退出，子进程一起退出
@@ -47,6 +48,8 @@ type uiState struct {
 	UpdateBusy        bool     `json:"updateBusy"`
 	CheckMessage      string   `json:"checkMessage"`
 	BetaUpdates       bool     `json:"betaUpdates"`
+	// AirDrop 是隔空传送页的状态（BRIDGE.md 第 7 节）
+	AirDrop *airdropView `json:"airdrop"`
 }
 
 type imGuide struct {
@@ -73,6 +76,12 @@ type uiAction struct {
 	Enabled bool    `json:"enabled"`
 	Width   float64 `json:"width"`
 	Height  float64 `json:"height"`
+	// 隔空传送：只有 ID、令牌和名称，没有任何本地路径字段
+	DeviceID   string `json:"deviceId"`
+	TransferID string `json:"transferId"`
+	Token      string `json:"token"`
+	Name       string `json:"name"`
+	Seq        int    `json:"seq"`
 }
 
 // parseUIAction 解析页面动作；配对临时密码与快捷键 code 同名，join / register 时单独放进 Pair。

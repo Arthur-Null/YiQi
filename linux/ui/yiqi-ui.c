@@ -41,6 +41,16 @@ static char *g_hotkey_label = NULL;
 static GDBusConnection *g_bus = NULL;
 static guint32 g_menu_rev = 1;
 
+// 隔空传送：原生拖放拿到的文件 URI（页面只能拿到不带路径的 File 对象），以及已经通知过的「文件已保存」序号
+// 只在「拖到本窗口并松手」后的几秒内有效，被页面取用一次即清空；拖走或取消拖动时立即清除。
+static char **g_drop_uris = NULL;
+static gint64 g_drop_at = 0;
+static gboolean g_drop_released = FALSE;
+static guint g_drop_clear_id = 0;
+// 设置页入口 URI：只允许加载它本身（可带 # / ?），其余导航一律拦截
+static char *g_ui_uri = NULL;
+static gint64 g_notice_seq = -1;
+
 static void open_settings_window(void);
 static void emit_menu_updated(void);
 
@@ -180,6 +190,31 @@ static void push_theme(void) {
     g_free(q);
 }
 
+// ---------- 隔空传送：系统通知 ----------
+
+// 守护进程每保存一个收到的文件就把 airdrop_notice.seq 加一；第一次读到时只记下来，不补发旧通知。
+static void airdrop_maybe_notify(JSCValue *resp) {
+    JSCValue *n = json_prop(resp, "airdrop_notice");
+    if (!n) return;
+    gint64 seq = (gint64)json_num(n, "seq");
+    if (g_notice_seq >= 0 && seq > g_notice_seq) {
+        char *id = json_str(n, "id");
+        char *name = json_str(n, "name");
+        GNotification *note = g_notification_new("一炁输入法");
+        char *body = g_strdup_printf("文件已保存到下载目录中的 YiQi 文件夹\n%s", name);
+        g_notification_set_body(note, body);
+        g_notification_add_button_with_target(note, "在文件管理器中打开", "app.airdrop-reveal", "s", id);
+        g_notification_set_default_action_and_target(note, "app.airdrop-reveal", "s", id);
+        g_application_send_notification(G_APPLICATION(g_app), "yiqi-airdrop-saved", note);
+        g_object_unref(note);
+        g_free(body);
+        g_free(id);
+        g_free(name);
+    }
+    g_notice_seq = seq;
+    g_object_unref(n);
+}
+
 // 处理守护进程回的快照：更新托盘状态；页面已就绪时把 ui 里变化的字段（及 force 指定的字段）发给页面。
 static void apply_state(const char *resp_text, const char *const *force) {
     JSCValue *resp = json_parse(resp_text);
@@ -199,6 +234,7 @@ static void apply_state(const char *resp_text, const char *const *force) {
     g_free(scheme);
     g_free(upd);
     if (menu_changed) emit_menu_updated();
+    airdrop_maybe_notify(resp);
 
     JSCValue *ui = json_prop(resp, "ui");
     if (ui && g_page_ready && g_view) {
@@ -368,6 +404,135 @@ static void forward_action(const char *action, const char *action_json) {
     g_free(resp);
 }
 
+// ---------- 隔空传送：原生选文件 / 拖放 ----------
+// 安全边界：页面只发设备 ID；本地路径只来自 GtkFileChooserNative 或这里捕获的原生拖放数据，经 airdrop_send 交给守护进程。
+
+static void airdrop_send_path(const char *device_id, const char *path, gboolean drop) {
+    char *qid = json_quote(device_id);
+    char *qpath = json_quote(path);
+    char *req = g_strdup_printf("{\"cmd\":\"airdrop_send\",\"to\":%s,\"path\":%s,\"drop\":%s}", qid, qpath, drop ? "true" : "false");
+    char *resp = rpc_call(req);
+    if (resp) {
+        apply_state(resp, NULL);
+        g_free(resp);
+    } else {
+        render_patch("{\"message\":\"一炁后台服务没有响应，请稍后再试或重新打开一炁输入法\"}");
+    }
+    g_free(req);
+    g_free(qpath);
+    g_free(qid);
+}
+
+static void page_note(const char *text) {
+    char *q = json_quote(text);
+    char *js = g_strdup_printf("window.yiqiAirNote && window.yiqiAirNote(%s);", q);
+    run_js(js);
+    g_free(js);
+    g_free(q);
+}
+
+static void on_pick_response(GtkNativeDialog *dialog, gint response, gpointer data) {
+    char *device_id = data;
+    if (response == GTK_RESPONSE_ACCEPT) {
+        char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+        if (path) airdrop_send_path(device_id, path, FALSE);
+        else page_note("只能发送本机上的文件");
+        g_free(path);
+    }
+    g_free(device_id);
+    g_object_unref(dialog);
+}
+
+// 「传文件」：弹系统单文件选择器（走 xdg-desktop-portal 时也能用），取消不创建任务。
+static void airdrop_pick(const char *device_id) {
+    GtkFileChooserNative *fc = gtk_file_chooser_native_new("选择要发送的文件", g_win ? GTK_WINDOW(g_win) : NULL,
+                                                           GTK_FILE_CHOOSER_ACTION_OPEN, "发送", "取消");
+    gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(fc), FALSE);
+    gtk_file_chooser_set_local_only(GTK_FILE_CHOOSER(fc), TRUE);
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(fc), TRUE);
+    g_signal_connect(fc, "response", G_CALLBACK(on_pick_response), g_strdup(device_id));
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(fc));
+}
+
+// WebKit 处理拖放前先拿到原生 URI 列表（拖进窗口时 WebKit 就会取数据，松手时已是本次拖动的内容）。
+static void on_drag_data_received(GtkWidget *w, GdkDragContext *ctx, gint x, gint y, GtkSelectionData *sel,
+                                  guint info, guint time, gpointer d) {
+    (void)w; (void)ctx; (void)x; (void)y; (void)info; (void)time; (void)d;
+    char **uris = gtk_selection_data_get_uris(sel);
+    if (!uris) return;
+    g_strfreev(g_drop_uris);
+    g_drop_uris = uris;
+    gint64 now = g_get_monotonic_time();
+    if (g_drop_released && now - g_drop_at < G_USEC_PER_SEC) return; // 松手后 WebKit 再取一次数据
+    g_drop_released = FALSE; // 新的一次拖动
+    g_drop_at = now;
+}
+
+static void drop_clear(void) {
+    g_strfreev(g_drop_uris);
+    g_drop_uris = NULL;
+    g_drop_released = FALSE;
+}
+
+static gboolean drop_clear_any(gpointer d) {
+    (void)d;
+    g_drop_clear_id = 0;
+    drop_clear();
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean drop_clear_unreleased(gpointer d) {
+    (void)d;
+    g_drop_clear_id = 0;
+    if (!g_drop_released) drop_clear();
+    return G_SOURCE_REMOVE;
+}
+
+// GTK 在松手时先发 drag-leave 再发 drag-drop；所以离开时稍等片刻，没等到松手（拖走 / 取消）就清除。
+static void on_drag_leave(GtkWidget *w, GdkDragContext *ctx, guint time, gpointer d) {
+    (void)w; (void)ctx; (void)time; (void)d;
+    if (g_drop_clear_id) g_source_remove(g_drop_clear_id);
+    g_drop_clear_id = g_timeout_add(200, drop_clear_unreleased, NULL);
+}
+
+// 真正松手：标记本次数据可用，交给 WebKit 继续派发 DOM drop（返回 FALSE）。
+static gboolean on_drag_drop(GtkWidget *w, GdkDragContext *ctx, gint x, gint y, guint time, gpointer d) {
+    (void)w; (void)ctx; (void)x; (void)y; (void)time; (void)d;
+    g_drop_released = TRUE;
+    g_drop_at = g_get_monotonic_time();
+    if (g_drop_clear_id) g_source_remove(g_drop_clear_id);
+    g_drop_clear_id = g_timeout_add(5000, drop_clear_any, NULL); // 页面没取用（没落在设备上）也不留存
+    return FALSE;
+}
+
+// 页面报告文件落在某台设备上：用刚才捕获的原生数据，必须恰好一个本地文件，再交给守护进程让页面确认。
+static void airdrop_drop(const char *device_id) {
+    char **uris = g_drop_uris;
+    gboolean fresh = uris && g_drop_released && g_get_monotonic_time() - g_drop_at < 5 * G_USEC_PER_SEC;
+    g_drop_uris = NULL; // 单次消费
+    g_drop_released = FALSE;
+    if (!fresh || !uris[0]) {
+        page_note("请重新拖入文件");
+    } else if (uris[1]) {
+        page_note("一次只能发送一个文件");
+    } else {
+        char *path = g_filename_from_uri(uris[0], NULL, NULL);
+        if (path) airdrop_send_path(device_id, path, TRUE);
+        else page_note("只能发送本机上的文件");
+        g_free(path);
+    }
+    g_strfreev(uris);
+}
+
+static void on_airdrop_reveal(GSimpleAction *a, GVariant *param, gpointer d) {
+    (void)a; (void)d;
+    char *q = json_quote(g_variant_get_string(param, NULL));
+    char *req = g_strdup_printf("{\"cmd\":\"ui\",\"ui\":{\"action\":\"airdropReveal\",\"transferId\":%s}}", q);
+    g_free(rpc_call(req));
+    g_free(req);
+    g_free(q);
+}
+
 static void on_script_message(WebKitUserContentManager *ucm, WebKitJavascriptResult *res, gpointer data) {
     (void)ucm; (void)data;
     JSCValue *raw = webkit_javascript_result_get_js_value(res);
@@ -384,6 +549,13 @@ static void on_script_message(WebKitUserContentManager *ucm, WebKitJavascriptRes
         push_full_snapshot();
     } else if (strcmp(action, "contentSize") == 0) {
         fit_height((int)(json_num(msg, "height") + 0.5));
+    } else if (strcmp(action, "airdropPick") == 0 || strcmp(action, "airdropDrop") == 0) {
+        char *device_id = json_str(msg, "deviceId");
+        if (*device_id) {
+            if (strcmp(action, "airdropPick") == 0) airdrop_pick(device_id);
+            else airdrop_drop(device_id);
+        }
+        g_free(device_id);
     } else if (*action) {
         char *canonical = jsc_value_to_json(msg, 0);
         forward_action(action, canonical);
@@ -607,7 +779,9 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec, We
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
         WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(dec));
         const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(act));
-        if (uri && !g_str_has_prefix(uri, "file://") && !g_str_has_prefix(uri, "yiqi://")) {
+        size_t n = g_ui_uri ? strlen(g_ui_uri) : 0;
+        gboolean self = uri && n && strncmp(uri, g_ui_uri, n) == 0 && (uri[n] == '\0' || uri[n] == '#' || uri[n] == '?');
+        if (!self) {
             webkit_policy_decision_ignore(dec);
             return TRUE;
         }
@@ -687,6 +861,9 @@ static void build_window(void) {
     g_signal_connect(g_view, "web-process-terminated", G_CALLBACK(on_web_process_terminated), NULL);
     g_signal_connect(g_view, "load-failed", G_CALLBACK(on_load_failed), NULL);
     g_signal_connect(g_view, "load-changed", G_CALLBACK(on_load_changed), NULL);
+    g_signal_connect(g_view, "drag-data-received", G_CALLBACK(on_drag_data_received), NULL);
+    g_signal_connect(g_view, "drag-leave", G_CALLBACK(on_drag_leave), NULL);
+    g_signal_connect(g_view, "drag-drop", G_CALLBACK(on_drag_drop), NULL);
 
     GdkRGBA bg;
     gdk_rgba_parse(&bg, g_strcmp0(g_theme, "dark") == 0 ? "#121214" : "#F2F3F7");
@@ -694,6 +871,8 @@ static void build_window(void) {
 
     gtk_container_add(GTK_CONTAINER(g_win), GTK_WIDGET(g_view));
     if (g_getenv("YIQI_UI_DEBUG")) g_printerr("[yiqi-ui] load %s\n", uri);
+    g_free(g_ui_uri);
+    g_ui_uri = g_strdup(uri);
     webkit_web_view_load_uri(g_view, uri);
     g_free(uri);
 }
@@ -916,6 +1095,10 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cmdline, 
         g_jsc = jsc_context_new();
         g_rendered = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         g_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+        GSimpleAction *reveal = g_simple_action_new("airdrop-reveal", G_VARIANT_TYPE_STRING);
+        g_signal_connect(reveal, "activate", G_CALLBACK(on_airdrop_reveal), NULL);
+        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(reveal));
+        g_object_unref(reveal);
         setup_theme_watch();
         refresh_state();
         g_timeout_add(1000, on_poll_timer, NULL);

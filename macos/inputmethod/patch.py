@@ -61,6 +61,9 @@ s = s[:a] + '''  override func menu() -> NSMenu! {
     let settings = NSMenuItem(title: "一炁输入法设置…", action: #selector(qiOpenSettings), keyEquivalent: "")
     settings.target = self
     menu.addItem(settings)
+    let airdrop = NSMenuItem(title: "隔空传送…", action: #selector(qiOpenAirDrop), keyEquivalent: "")
+    airdrop.target = self
+    menu.addItem(airdrop)
     if let v = try? String(contentsOf: Self.qiSupportDir.appending(component: "update-available.txt"), encoding: .utf8),
        !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       let update = NSMenuItem(title: "有新版本 \\(v.trimmingCharacters(in: .whitespacesAndNewlines))，点此更新…",
@@ -119,6 +122,18 @@ s = s[:a] + '''  override func menu() -> NSMenu! {
     guard session != 0 else { return }
     rimeAPI.set_option(session, "ascii_mode", !rimeAPI.get_option(session, "ascii_mode"))
     rimeUpdate()
+  }
+
+  // 隔空传送：打开一炁设置窗口里的隔空传送页（YiQi 没在运行时带 --airdrop 启动）
+  @objc func qiOpenAirDrop() {
+    if !NSRunningApplication.runningApplications(withBundleIdentifier: "im.yiqi.app").isEmpty {
+      DistributedNotificationCenter.default().postNotificationName(
+        .init("im.yiqi.app.openAirDrop"), object: nil, userInfo: nil, deliverImmediately: true)
+    } else {
+      let cfg = NSWorkspace.OpenConfiguration()
+      cfg.arguments = ["--airdrop"]
+      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/YiQi.app"), configuration: cfg)
+    }
   }
 
   @objc func qiOpenSettings() {

@@ -151,8 +151,33 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         launch { worker.run() }
     }
 
+    @Volatile var airdrop: QiAirdropClient? = null
+        private set
+    private var helloGeneration = -1
+
+    private fun bindAirdrop(k: QiKey?) {
+        airdrop?.close()
+        airdrop = k?.let { runCatching { QiAirdropClient(it, deviceId, checkpoint.parentFile!!) }.getOrNull() }
+    }
+
+    private fun probeAirdrop(gen: Int, ws: WebSocket) {
+        val host = airdrop ?: return
+        host.onEnabled = {
+            synchronized(this@QiSync) {
+                if (gen == generation && host === airdrop && helloGeneration != gen) {
+                    val hello = """{"t":"hello","deviceId":"${host.deviceId}","role":"host","capabilities":["airdrop-v1"]}"""
+                    if (ws.send(hello)) {
+                        helloGeneration = gen
+                        host.notify(QiAirdropEvent("connected"))
+                    }
+                }
+            }
+        }
+        launch { runCatching { host.probeCapabilities() } }
+    }
+
     private val deviceId: String by lazy {
-        prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
+        prefs.getString("device_id", null)?.takeIf(QiDict::valid) ?: randomId().also {
             prefs.edit().putString("device_id", it).apply()
         }
     }
@@ -170,6 +195,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         prefs = ctx.getSharedPreferences("qi_sync", Context.MODE_PRIVATE)
         key = pairCode?.let { QiKey.parse(it) }
         checkpoint = File(ctx.noBackupFilesDir, "qi-dict.properties")
+        bindAirdrop(key)
         if (key != null || checkpoint.exists()) bindDictionary(key)
         connect()
         // One process-wide registration; missing permission/older platforms keep ping retries.
@@ -202,6 +228,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         if (key?.pairCode != k.pairCode) {
             stopInvite()
             bindDictionary(k)
+            bindAirdrop(k)
         }
         prefs.edit().putString("pair_code", k.pairCode).apply()
         key = k
@@ -214,6 +241,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         stopInvite()
         prefs.edit().remove("pair_code").apply()
         key = null
+        bindAirdrop(null)
         bindDictionary(null)
         connect()
     }
@@ -302,6 +330,7 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
                         if (gen != generation) return
                         synchronized(lock) { pending?.also { pending = null } }?.let { send(it) }
                         if (gen == generation) startDict(gen)
+                        if (gen == generation) probeAirdrop(gen, webSocket)
                     }
                 }
 
@@ -362,6 +391,14 @@ object QiSync : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.I
         if (gen != generation) return
         val f = JSONObject(frame)
         val k = key ?: return
+        if (gen == helloGeneration) {
+            when (f.optString("t")) {
+                "devices-changed", "file-ready", "file-received", "file-cancelled" -> {
+                    airdrop?.receiveEvent(frame)
+                    return
+                }
+            }
+        }
         if (f.optString("t") == "join") {
             val code = inviteCode ?: return
             val reply = QiPairing.sealGroupKey(f.getString("d"), code, k)

@@ -41,6 +41,7 @@ type invite struct {
 
 // group C8: 一个同步组：以认证摘要标识，数据放在 <数据目录>/groups/<摘要>/，与其他组完全隔离。
 type group struct {
+	drop    *directory
 	id      string
 	dir     string
 	latest  []byte
@@ -50,6 +51,9 @@ type group struct {
 }
 
 type Server struct {
+	limits  Limits
+	quota   budget
+	scan    sync.Mutex
 	dataDir string
 
 	mu         sync.Mutex
@@ -62,11 +66,21 @@ type Server struct {
 func groupsDir(dataDir string) string { return filepath.Join(dataDir, "groups") }
 
 func New(dataDir string) (*Server, error) {
+	return NewWithLimits(dataDir, DefaultLimits())
+}
+
+func NewWithLimits(dataDir string, limits Limits) (*Server, error) {
+	if !limits.valid() {
+		return nil, errors.New("invalid airdrop limits")
+	}
 	if err := os.MkdirAll(groupsDir(dataDir), 0o700); err != nil {
 		return nil, err
 	}
+	if st, err := os.Lstat(groupsDir(dataDir)); err != nil || !st.IsDir() {
+		return nil, errors.New("invalid groups directory")
+	}
 	migrateSingleGroup(dataDir)
-	s := &Server{dataDir: dataDir, groups: map[string]*group{}, joins: map[string]chan string{}}
+	s := &Server{limits: limits, dataDir: dataDir, groups: map[string]*group{}, joins: map[string]chan string{}}
 	s.scanGroups()
 	go s.watchGroups()
 	return s, nil
@@ -92,8 +106,9 @@ func migrateSingleGroup(dataDir string) {
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-func loadGroup(dir, id string) *group {
+func (s *Server) loadGroup(dir, id string) *group {
 	g := &group{id: id, dir: dir, dicts: map[string][]byte{}, clients: map[*websocket.Conn]chan []byte{}}
+	g.drop = s.openDirectory(dir)
 	g.latest, _ = os.ReadFile(filepath.Join(dir, "latest.json"))
 	files, _ := filepath.Glob(filepath.Join(dir, "dict-*.json"))
 	for _, f := range files {
@@ -107,36 +122,74 @@ func loadGroup(dir, id string) *group {
 
 // scanGroups C5, C8: 以磁盘上的同步组为准：在服务器上用命令删除某个组后，该组已连接的设备立即断开，无需重启服务。
 func (s *Server) scanGroups() {
-	entries, _ := os.ReadDir(groupsDir(s.dataDir))
-	present := map[string]bool{}
+	s.scan.Lock()
+	defer s.scan.Unlock()
+	var entries []os.DirEntry
+	if st, err := os.Lstat(groupsDir(s.dataDir)); err == nil && st.IsDir() {
+		entries, err = os.ReadDir(groupsDir(s.dataDir))
+		if err != nil && !os.IsNotExist(err) {
+			return
+		}
+	}
 	s.mu.Lock()
 	for _, e := range entries {
-		if !e.IsDir() || !validID.MatchString(e.Name()) {
-			continue
-		}
-		present[e.Name()] = true
-		if s.groups[e.Name()] == nil {
-			s.groups[e.Name()] = loadGroup(filepath.Join(groupsDir(s.dataDir), e.Name()), e.Name())
+		if e.IsDir() && validID.MatchString(e.Name()) && s.groups[e.Name()] == nil {
+			s.groups[e.Name()] = s.loadGroup(filepath.Join(groupsDir(s.dataDir), e.Name()), e.Name())
 		}
 	}
-	var gone []*websocket.Conn
-	for id, g := range s.groups {
-		if present[id] {
-			continue
-		}
-		for c := range g.clients {
-			gone = append(gone, c)
-		}
-		delete(s.groups, id)
-	}
+	gone := s.reapMissingLocked()
 	s.mu.Unlock()
+	closeClients(gone)
+}
+
+// Caller holds s.mu. Finish accounting before making the removal visible.
+// Network closes must wait until the registry is unlocked.
+func (s *Server) retireLocked(g *group, gone []*websocket.Conn) []*websocket.Conn {
+	for c := range g.clients {
+		gone = append(gone, c)
+	}
+	g.drop.shutdown()
+	delete(s.groups, g.id)
+	return gone
+}
+
+func (s *Server) reapMissingLocked() []*websocket.Conn {
+	var gone []*websocket.Conn
+	for _, g := range s.groups {
+		if !g.drop.same() {
+			gone = s.retireLocked(g, gone)
+		}
+	}
+	return gone
+}
+
+func closeClients(gone []*websocket.Conn) {
 	for _, c := range gone {
 		c.CloseNow()
 	}
 }
 
+func (s *Server) reapMissing() {
+	s.mu.Lock()
+	gone := s.reapMissingLocked()
+	s.mu.Unlock()
+	closeClients(gone)
+}
+
+func (d *directory) retire() {
+	s := d.s
+	s.mu.Lock()
+	var gone []*websocket.Conn
+	// A concurrent scan may already have loaded a replacement with the same ID.
+	if g := s.groups[filepath.Base(d.root)]; g != nil && g.drop == d {
+		gone = s.retireLocked(g, nil)
+	}
+	s.mu.Unlock()
+	closeClients(gone)
+}
+
 func (s *Server) watchGroups() {
-	for range time.Tick(2 * time.Second) {
+	for range time.Tick(time.Second) {
 		s.scanGroups()
 	}
 }
@@ -242,6 +295,7 @@ func (s *Server) authorized(r *http.Request) *group {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/", s.airdrop)
 	mux.HandleFunc("/v1/ws", s.serveWS)
 	mux.HandleFunc("/v1/claim", s.serveClaim)
 	mux.HandleFunc("/v1/join", s.serveJoin)
@@ -281,7 +335,7 @@ func (s *Server) serveClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(groupsDir(s.dataDir), req.Verifier)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		http.Error(w, "storage", http.StatusInternalServerError)
 		return
 	}
@@ -289,7 +343,7 @@ func (s *Server) serveClaim(w http.ResponseWriter, r *http.Request) {
 		os.WriteFile(filepath.Join(dir, "name"), []byte(name+"\n"), 0o600)
 	}
 	os.Remove(filepath.Join(s.dataDir, "setup-code"))
-	s.groups[req.Verifier] = loadGroup(dir, req.Verifier)
+	s.groups[req.Verifier] = s.loadGroup(dir, req.Verifier)
 	s.setupCode = ""
 	w.WriteHeader(http.StatusOK)
 }
@@ -372,6 +426,11 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	c.SetReadLimit(protocol.MaxFrame)
 	out := make(chan []byte, 32)
 	s.mu.Lock()
+	if s.groups[g.id] != g {
+		s.mu.Unlock()
+		c.CloseNow()
+		return
+	}
 	g.clients[c] = out
 	var initial [][]byte
 	if g.latest != nil {
@@ -381,7 +440,9 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		initial = append(initial, d)
 	}
 	s.mu.Unlock()
+	normal := false
 	defer func() {
+		g.drop.disconnect(c, normal)
 		s.mu.Lock()
 		delete(g.clients, c)
 		if g.invite != nil && g.invite.conn == c {
@@ -422,6 +483,9 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 				pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
 				err := c.Ping(pctx)
 				pcancel()
+				if err == nil {
+					g.drop.pong(c)
+				}
 				if err != nil {
 					cancel()
 					return
@@ -443,8 +507,9 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for {
-		_, data, err := c.Read(ctx)
+		kind, data, err := c.Read(ctx)
 		if err != nil {
+			normal = websocket.CloseStatus(err) == websocket.StatusNormalClosure || websocket.CloseStatus(err) == websocket.StatusGoingAway
 			return
 		}
 		var f protocol.Frame
@@ -452,6 +517,10 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch f.T {
+		case "hello":
+			if kind == websocket.MessageText && s.limits.Enabled {
+				g.drop.hello(c, out, data)
+			}
 		case "invite":
 			s.mu.Lock()
 			g.invite = &invite{conn: c, out: out, expires: time.Now().Add(inviteTTL)}
@@ -476,6 +545,10 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 			g.latest = data
 			broadcast(data)
 			s.mu.Unlock()
+			if !g.drop.same() {
+				g.drop.retire()
+				return
+			}
 			os.WriteFile(filepath.Join(g.dir, "latest.json"), data, 0o600)
 		case "dict":
 			// C9: 每台设备只保留最新一份词库快照，其他设备上线或收到推送时合并进自己的词库
@@ -486,6 +559,10 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 			g.dicts[f.F] = data
 			broadcast(data)
 			s.mu.Unlock()
+			if !g.drop.same() {
+				g.drop.retire()
+				return
+			}
 			os.WriteFile(filepath.Join(g.dir, "dict-"+f.F+".json"), data, 0o600)
 		}
 	}

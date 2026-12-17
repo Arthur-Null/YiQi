@@ -33,6 +33,8 @@
   </array>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>把隔空传送收到的图片或视频保存到照片。</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>UIApplicationSceneManifest</key>

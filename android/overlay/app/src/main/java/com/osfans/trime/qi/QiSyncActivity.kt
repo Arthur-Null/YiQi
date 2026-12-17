@@ -309,6 +309,25 @@ class QiSyncActivity : AppCompatActivity() {
                 cSub,
             ).apply { setPadding(0, dp(12), 0, 0) },
         )
+        // 隔空传送入口（docs/SPEC_UX.md §4）：把文件发到同组的电脑或另一台手机
+        syncCard.addView(
+            View(this).apply {
+                setBackgroundColor(cBorder)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply { topMargin = dp(14) }
+            },
+        )
+        val airdropEntry = horizontal().apply {
+            setPadding(0, dp(12), 0, 0)
+            setOnClickListener { startActivity(android.content.Intent(this@QiSyncActivity, QiAirdropActivity::class.java)) }
+        }
+        val airdropText = vertical().apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(label("隔空传送", 15f, cText, true))
+            addView(label("把文件发到同组的电脑或另一台手机", 12.5f, cSub).apply { setPadding(0, dp(2), 0, 0) })
+        }
+        airdropEntry.addView(airdropText)
+        airdropEntry.addView(label("›", 22f, cSub))
+        syncCard.addView(airdropEntry)
         col.addView(syncCard)
 
         // 底部版本与手动检查更新
@@ -373,6 +392,19 @@ class QiSyncActivity : AppCompatActivity() {
         lifecycleScope.launch {
             QiSync.status.collect { refresh() }
         }
+        handleInvite(intent)
+    }
+
+    // 隔空传送页「关联我的其他设备 → 去关联」：已入组时直接生成 6 位临时密码
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleInvite(intent)
+    }
+
+    private fun handleInvite(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_INVITE, false) != true) return
+        intent.removeExtra(EXTRA_INVITE)
+        if (QiSync.server != null && QiSync.inviteCode == null) startInvite()
     }
 
     private fun chooseScheme(id: String) {
@@ -505,6 +537,7 @@ class QiSyncActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_INVITE = "qi_invite"
         const val FLYPY = "rime_frost_double_pinyin_flypy"
         const val QUANPIN = "rime_frost"
         private val stateFile get() = File(DataManager.userDataDir, "qi_schema.txt")

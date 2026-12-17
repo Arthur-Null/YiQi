@@ -9,6 +9,12 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     public var onStatus: ((QiSyncStatus) -> Void)?
     public var onIncomingClip: ((QiClip) -> Void)?
 
+    public var onAirDropEvent: ((QiAirDropEvent) -> Void)?
+    public var onAirDropProbe: ((Result<Bool, Error>) -> Void)?
+    private let role: QiAirDropRole?
+    private let capabilities: [String]
+    private var helloSent = false
+    private var negotiation: Task<Void, Never>?
     private var key: QiKey?
     private var session: URLSession!
     private var task: QiSocket?
@@ -52,7 +58,10 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     private let socketDelegate = QiSocketDelegate()
 
     public init(clipboard: QiClipboardAdapter, storage: QiSyncStorage,
-                initialChangeCount: Int = -1, pingInterval: TimeInterval = 15) {
+                initialChangeCount: Int = -1, pingInterval: TimeInterval = 15,
+                role: QiAirDropRole? = nil, capabilities: [String] = ["airdrop-v1"]) {
+        self.role = role
+        self.capabilities = capabilities
         self.clipboard = clipboard
         self.storage = storage
         deviceID = storage.deviceID
@@ -102,6 +111,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
     }
 
     deinit {
+        negotiation?.cancel()
         inviteExpiry?.cancel()
         pathMonitor.cancel()
         pingWatchdog?.cancel()
@@ -166,6 +176,8 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         connectionWanted = false
         status = key == nil ? .unpaired : .offline
         dict?.disconnected()
+        negotiation?.cancel()
+        helloSent = false
         generation += 1
         pingWatchdog?.cancel()
         pingWatchdog = nil
@@ -175,6 +187,8 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
 
     private func connect() {
         dict?.disconnected()
+        negotiation?.cancel()
+        helloSent = false
         generation += 1
         pingWatchdog?.cancel()
         pingWatchdog = nil
@@ -224,6 +238,24 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         if restoreInvite, inviteCode != nil { sendFrame(QiFrame(t: "invite")) }
         if let p = pending { pending = nil; send(p) }
         connectDictionary()
+        retryAirDropProbe()
+    }
+
+    public func retryAirDropProbe() {
+        guard let role, let key, capabilities.contains("airdrop-v1"), status == .connected else { return }
+        negotiation?.cancel()
+        let gen = generation, id = deviceID
+        negotiation = Task { @MainActor [weak self] in
+            let result: Result<Bool, Error>
+            do { result = .success(try await DropHTTP(key: key, deviceID: id).probe()) }
+            catch { result = .failure(error) }
+            guard !Task.isCancelled, let self, self.generation == gen else { return }
+            if case .success(true) = result, !self.helloSent {
+                self.helloSent = true
+                self.sendFrame(DropHello(deviceId: id, role: role, capabilities: self.capabilities))
+            }
+            self.onAirDropProbe?(result)
+        }
     }
 
     private func connectDictionary() {
@@ -259,6 +291,8 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
                             self.dict?.receive(from: from, text: text)
                         } else if f.t == "join", let d = f.d, let j = f.j {
                             self.answerJoin(d, j)
+                        } else if self.helloSent, let event = QiAirDropEvent.parse(data) {
+                            self.onAirDropEvent?(event)
                         }
                     }
                     self.receive(t, gen)
@@ -388,7 +422,7 @@ open class QiClipboardSync: NSObject, @unchecked Sendable {
         sendFrame(QiFrame(t: "join-ok", d: reply, j: id))
     }
 
-    private func sendFrame(_ f: QiFrame, clipID: String? = nil, completion: ((Bool) -> Void)? = nil) {
+    private func sendFrame(_ f: some Encodable, clipID: String? = nil, completion: ((Bool) -> Void)? = nil) {
         guard status == .connected, let t = task, let body = try? JSONEncoder().encode(f),
               body.count <= QiProtocolLimits.maxFrame, let s = String(data: body, encoding: .utf8)
         else { completion?(false); return }

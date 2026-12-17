@@ -76,6 +76,10 @@ type App struct {
 	checkMessage  string
 	imReady       bool
 	imCheckedAt   time.Time
+	lastSavedID   string
+
+	// 隔空传送：常驻主进程持有，关掉设置窗口不影响后台收发
+	air *airdropHost
 
 	// 设置窗口子进程
 	uiProc     *os.Process
@@ -94,6 +98,8 @@ func newApp(version string) *App {
 	syncer := client.NewSyncer(store.DeviceID(), clip)
 	syncer.Dict = &client.DictSync{Dirs: []string{rimeUserDir()}, Trigger: syncRimeUserData}
 	ctx, cancel := context.WithCancel(context.Background())
+	air := newAirdropHost(ctx, "windows", appDataDir(), filepath.Join(downloadsDir(), "YiQi"), store.DeviceID())
+	syncer.AirDrop = air.clientHost()
 
 	a := &App{
 		version:     version,
@@ -108,7 +114,12 @@ func newApp(version string) *App {
 		status:      client.StatusUnpaired,
 		pairCode:    store.PairCode(),
 		lastClipSeq: clipboardSeq(),
+		air:         air,
 	}
+	air.refresh = a.postRefresh
+	air.saved = a.notifySaved
+	air.reveal = revealInExplorer
+	air.setPairing(a.pairCode)
 	syncer.OnStatus = func(st client.Status) {
 		a.mu.Lock()
 		a.status = st
@@ -241,6 +252,7 @@ func (a *App) snapshot() uiState {
 	if !imReady {
 		s.IMGuide = windowsGuide()
 	}
+	s.AirDrop = a.air.view(a.pairCode != "", a.status == client.StatusConnected)
 	return s
 }
 
@@ -315,6 +327,9 @@ func (a *App) handleUIAction(act uiAction) {
 		a.mu.Lock()
 		a.imCheckedAt = time.Time{}
 		a.mu.Unlock()
+	default:
+		// 隔空传送动作（airdropPick / airdropDrop 已在设置窗口子进程里换成原生文件，不会到这里）
+		a.air.handleAction(act.Action, act.DeviceID, act.TransferID, act.Token, act.Name, act.Seq)
 	}
 	a.pushState()
 }
@@ -365,6 +380,7 @@ func (a *App) pair(register bool, srv, code string) {
 		}
 		a.mu.Unlock()
 		if err == nil {
+			a.air.setPairing(pairCode)
 			a.syncer.Configure(pairCode)
 		}
 		a.postRefresh()
@@ -400,6 +416,7 @@ func (a *App) leaveGroup() {
 	a.serverHost = ""
 	a.message = ""
 	a.mu.Unlock()
+	a.air.setPairing("")
 	a.syncer.Configure("")
 }
 
@@ -556,6 +573,9 @@ func (a *App) onCopyData(kind uintptr, from uintptr, data []byte) {
 		if act, ok := parseUIAction(data); ok {
 			a.handleUIAction(act)
 		}
+	case copyPicked:
+		a.onPickedFile(from, data)
+		a.pushState()
 	}
 }
 
@@ -735,6 +755,8 @@ func wndProc(hwnd uintptr, umsg uint32, wParam, lParam uintptr) uintptr {
 			a.showSettings()
 		case wmRButtonUp:
 			a.showTrayMenu()
+		case ninBalloonUserClick:
+			a.onBalloonClick() // 点「文件已保存」通知：在资源管理器中定位
 		}
 		return 0
 	case wmClose:

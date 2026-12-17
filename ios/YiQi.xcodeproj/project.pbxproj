@@ -14,6 +14,7 @@
 		1DE67F244E7B2D0B6638C802 /* KeyIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61A10B633ADD2E52D04610E /* KeyIcons.swift */; };
 		1FB51CAB7222FF2FFB5A2CD2 /* SharedSupport in Resources */ = {isa = PBXBuildFile; fileRef = D8C0DB5703C2FCE8CC10ADE4 /* SharedSupport */; };
 		2269F83D054E1D2EBD9440AC /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
+		38C9125C7DD1A8A9EAB93254 /* AirDropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE4F148408BFD09E56EFF28 /* AirDropView.swift */; };
 		3E1B4F09A3FE7FB96C46BD57 /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
 		4DF25B5D89A37FD44B0FC2D1 /* librime-static.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 284B34A5A2762D898A6D1187 /* librime-static.xcframework */; };
 		502144CD8D571EEA70276820 /* YiQiCore in Frameworks */ = {isa = PBXBuildFile; productRef = E64769CB795140BF3C5679A7 /* YiQiCore */; };
@@ -32,6 +33,7 @@
 		A6140E3581F30A6433FF5A04 /* GoldenVectorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED17F9DE941BBFC63E693F5B /* GoldenVectorsTests.swift */; };
 		B3AEF284B32EFF3B59241A82 /* QiUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = E62B56F582D12E43C5446F48 /* QiUpdater.swift */; };
 		B44783AEEA17A6CB6415755B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0C53569B931A73CF67ED0BE8 /* PrivacyInfo.xcprivacy */; };
+		B70A75AC74D595DF2C50727F /* AirDropModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56DC284D44B51C897518D23E /* AirDropModel.swift */; };
 		BDFE75B05DBE72FBB574C508 /* ProtocolTests.yml in Resources */ = {isa = PBXBuildFile; fileRef = 4CD33924432A13E317E6F9DA /* ProtocolTests.yml */; };
 		C208FE8CB17B4557763E415E /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
 		D3D2D845AE2CE6EC4E72AC8E /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
@@ -85,12 +87,14 @@
 		3A807AB018AA0B8C38D72FDD /* EmojiData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiData.swift; sourceTree = "<group>"; };
 		4293732C726EB18EA41140DE /* QiDict.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiDict.swift; sourceTree = "<group>"; };
 		4CD33924432A13E317E6F9DA /* ProtocolTests.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = ProtocolTests.yml; sourceTree = "<group>"; };
+		56DC284D44B51C897518D23E /* AirDropModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDropModel.swift; sourceTree = "<group>"; };
 		5945072BDE0E27C8C607B265 /* QiStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiStore.swift; sourceTree = "<group>"; };
 		6AA4F3973D59A082937EEB06 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		6F3BEE8FD111ACB9309B62CB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7B7E40498235BBA813DB7765 /* QiRimeBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QiRimeBridge.h; sourceTree = "<group>"; };
 		96AD3EB5EC0F38DD2FDF89CF /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayout.swift; sourceTree = "<group>"; };
 		9A637EFEEA70B87740FCA68E /* YiQi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = YiQi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABE4F148408BFD09E56EFF28 /* AirDropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDropView.swift; sourceTree = "<group>"; };
 		B0C51FC60CCC47DA72CB0B68 /* KeyPopupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPopupView.swift; sourceTree = "<group>"; };
 		B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		BB0894CC185990A9FDCCFA2B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -231,6 +235,8 @@
 		9E3B403A1CCAA0387927F1EB /* App */ = {
 			isa = PBXGroup;
 			children = (
+				56DC284D44B51C897518D23E /* AirDropModel.swift */,
+				ABE4F148408BFD09E56EFF28 /* AirDropView.swift */,
 				B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */,
 				07D56F4AE6B7EA2F789B9C7B /* Info.plist */,
 				0C53569B931A73CF67ED0BE8 /* PrivacyInfo.xcprivacy */,
@@ -386,6 +392,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B70A75AC74D595DF2C50727F /* AirDropModel.swift in Sources */,
+				38C9125C7DD1A8A9EAB93254 /* AirDropView.swift in Sources */,
 				6055ED3EAE6245CFBB93FFE9 /* ContentView.swift in Sources */,
 				C208FE8CB17B4557763E415E /* QiDict.swift in Sources */,
 				05E897BFB0872A86538E22B3 /* QiStore.swift in Sources */,
@@ -605,7 +613,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.5.1;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -686,7 +694,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.5.1;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

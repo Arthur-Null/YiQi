@@ -145,6 +145,22 @@ struct ContentView: View {
                     if let m = model.message {
                         Text(m).font(.callout).foregroundStyle(Color.qiWarning)
                     }
+
+                    // 隔空传送入口（docs/SPEC_UX.md §4）
+                    NavigationLink {
+                        AirDropView(model: model, air: model.air)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "square.and.arrow.up")
+                                .foregroundStyle(Color.qiAccent)
+                                .frame(width: 32, height: 32)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.qiAccentSoft))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("隔空传送")
+                                Text("把文件发到同组的电脑或另一台手机").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 } header: {
                     Text("剪贴板同步")
                 } footer: {
