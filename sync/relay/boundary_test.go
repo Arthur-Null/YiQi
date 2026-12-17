@@ -106,10 +106,7 @@ func TestMaxDictThroughRelay(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	restored, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	restored := testRelay(t, dir, DefaultLimits())
 	restarted := httptest.NewTLSServer(restored.Handler())
 	defer restarted.Close()
 	late, _, err := dial(t, restarted, k.AuthToken())

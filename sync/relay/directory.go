@@ -63,7 +63,7 @@ type directory struct {
 }
 
 func (d *directory) same() bool {
-	if parent, e := os.Lstat(filepath.Dir(d.root)); e != nil || !parent.IsDir() {
+	if parent, e := os.Lstat(filepath.Dir(d.root)); e != nil || !parent.IsDir() || resetting(d.root) {
 		return false
 	}
 	st, err := os.Lstat(d.root)

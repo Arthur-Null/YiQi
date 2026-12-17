@@ -51,10 +51,12 @@ type group struct {
 }
 
 type Server struct {
-	limits  Limits
-	quota   budget
-	scan    sync.Mutex
-	dataDir string
+	limits    Limits
+	quota     budget
+	scan      sync.Mutex
+	stopWatch chan struct{}
+	watchDone chan struct{}
+	dataDir   string
 
 	mu         sync.Mutex
 	groups     map[string]*group
@@ -82,6 +84,7 @@ func NewWithLimits(dataDir string, limits Limits) (*Server, error) {
 	migrateSingleGroup(dataDir)
 	s := &Server{limits: limits, dataDir: dataDir, groups: map[string]*group{}, joins: map[string]chan string{}}
 	s.scanGroups()
+	s.stopWatch, s.watchDone = make(chan struct{}), make(chan struct{})
 	go s.watchGroups()
 	return s, nil
 }
@@ -133,8 +136,9 @@ func (s *Server) scanGroups() {
 	}
 	s.mu.Lock()
 	for _, e := range entries {
-		if e.IsDir() && validID.MatchString(e.Name()) && s.groups[e.Name()] == nil {
-			s.groups[e.Name()] = s.loadGroup(filepath.Join(groupsDir(s.dataDir), e.Name()), e.Name())
+		dir := filepath.Join(groupsDir(s.dataDir), e.Name())
+		if e.IsDir() && validID.MatchString(e.Name()) && s.groups[e.Name()] == nil && !resetting(dir) {
+			s.groups[e.Name()] = s.loadGroup(dir, e.Name())
 		}
 	}
 	gone := s.reapMissingLocked()
@@ -189,8 +193,16 @@ func (d *directory) retire() {
 }
 
 func (s *Server) watchGroups() {
-	for range time.Tick(time.Second) {
-		s.scanGroups()
+	defer close(s.watchDone)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.scanGroups()
+		case <-s.stopWatch:
+			return
+		}
 	}
 }
 
@@ -278,7 +290,7 @@ func Reset(dataDir, which string) error {
 	if len(match) != 1 {
 		return ErrNoGroup
 	}
-	return os.RemoveAll(filepath.Join(groupsDir(dataDir), match[0].ID))
+	return removeGroup(filepath.Join(groupsDir(dataDir), match[0].ID))
 }
 
 // authorized C5, C8: 只允许同步组内的设备收发；返回设备所在的组。
@@ -318,7 +330,8 @@ func (s *Server) serveClaim(w http.ResponseWriter, r *http.Request) {
 	s.scanGroups()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.groups[req.Verifier] != nil {
+	dir := filepath.Join(groupsDir(s.dataDir), req.Verifier)
+	if s.groups[req.Verifier] != nil || resetting(dir) {
 		http.Error(w, "already registered", http.StatusConflict)
 		return
 	}
@@ -334,7 +347,6 @@ func (s *Server) serveClaim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "wrong code", http.StatusForbidden)
 		return
 	}
-	dir := filepath.Join(groupsDir(s.dataDir), req.Verifier)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		http.Error(w, "storage", http.StatusInternalServerError)
 		return

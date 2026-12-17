@@ -27,12 +27,31 @@ func claim(t *testing.T, srv *httptest.Server, code string, k protocol.Key) int 
 	return resp.StatusCode
 }
 
-func setup(t *testing.T) (*httptest.Server, protocol.Key, string) {
-	dir := t.TempDir()
-	s, err := New(dir)
+// Register before the HTTP server so it drains first, and after TempDir
+// so the scanner, connections, timers and files are gone before removal.
+func testRelay(t *testing.T, dir string, limits Limits) *Server {
+	t.Helper()
+	s, err := NewWithLimits(dir, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		close(s.stopWatch)
+		<-s.watchDone
+		s.mu.Lock()
+		var gone []*websocket.Conn
+		for _, g := range s.groups {
+			gone = s.retireLocked(g, gone)
+		}
+		s.mu.Unlock()
+		closeClients(gone)
+	})
+	return s
+}
+
+func setup(t *testing.T) (*httptest.Server, protocol.Key, string) {
+	dir := t.TempDir()
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewTLSServer(s.Handler())
 	t.Cleanup(srv.Close)
 	k, _ := protocol.NewKey()
@@ -171,7 +190,7 @@ func TestServerHoldsOnlyCiphertext(t *testing.T) {
 // C5: 输错次数过多后注册临时密码作废
 func TestSetupCodeAttemptLimit(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := New(dir)
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewTLSServer(s.Handler())
 	defer srv.Close()
 	code, _ := NewSetupCode(dir, time.Minute, "")

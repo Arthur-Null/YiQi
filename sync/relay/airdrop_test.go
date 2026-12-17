@@ -29,10 +29,7 @@ type testGroup struct {
 
 func environment(t *testing.T, l Limits) (testGroup, testGroup) {
 	dir := t.TempDir()
-	s, err := NewWithLimits(dir, l)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := testRelay(t, dir, l)
 	srv := httptest.NewTLSServer(s.Handler())
 	t.Cleanup(srv.Close)
 	group := func() testGroup {
@@ -280,7 +277,7 @@ func TestAirDropC8(t *testing.T) {
 	writer.Write([]byte{1})
 	until(t, func() bool { _, _, n := a.usage(); return n == 1 })
 	a.call("F", "PUT", "transfers/"+c.ID+"/chunks?startChunk=0", make([]byte, 16), 429)
-	if err := os.RemoveAll(a.root); err != nil {
+	if err := Reset(a.s.dataDir, filepath.Base(a.root)); err != nil {
 		t.Fatal(err)
 	}
 	path := b.ready(1)
@@ -323,7 +320,7 @@ func TestAirDropC8ImmediateQuota(t *testing.T) {
 				t.Fatal(r, pending)
 			}
 			b.call("F", "POST", "transfers", c, 507)
-			if err := os.RemoveAll(a.root); err != nil {
+			if err := Reset(a.s.dataDir, filepath.Base(a.root)); err != nil {
 				t.Fatal(err)
 			}
 			if probe {

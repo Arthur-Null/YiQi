@@ -54,7 +54,7 @@ func TestMacClientInterop(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	s, _ := New(dir)
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	wsURL := "ws://" + srv.Listener.Addr().String() + "/v1/ws"
@@ -199,10 +199,7 @@ RunLoop.main.run()
 	if out, err := exec.Command("swiftc", args...).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	s, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

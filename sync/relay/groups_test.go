@@ -20,7 +20,7 @@ import (
 // 已有同步组时可以再注册新的组；删除一个组后它的旧设备立即断开，其他组不受影响。
 func TestRegisterWithSetupCode(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := New(dir)
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewTLSServer(s.Handler())
 	defer srv.Close()
 	k1, _ := protocol.NewKey()
@@ -90,10 +90,7 @@ func TestGroupsIsolatedAndLegacyMigrated(t *testing.T) {
 	legacy, _ := k1.Seal(protocol.Clip{ID: "l", From: "old", TS: 1, Text: "旧版留下的"})
 	lb, _ := json.Marshal(legacy)
 	os.WriteFile(filepath.Join(dir, "latest.json"), lb, 0o600)
-	s, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := testRelay(t, dir, DefaultLimits())
 	srv := httptest.NewTLSServer(s.Handler())
 	defer srv.Close()
 	k2, _ := protocol.NewKey()
