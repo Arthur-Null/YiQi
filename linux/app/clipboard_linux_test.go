@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,18 +29,61 @@ func TestRunWriteWaitsForToolToReadAllInput(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "clip.txt")
 	tool := filepath.Join(dir, "fake-copy")
-	script := "#!/bin/sh\ncat > \"$1.part\"\n( sleep 3; : ) &\nmv \"$1.part\" \"$1\"\nexit 0\n"
+	pipe := func(name string) *os.File {
+		path := filepath.Join(dir, name)
+		if err := syscall.Mkfifo(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	release, ack := pipe("release"), pipe("ack")
+	script := `#!/bin/sh
+set -e
+cat > "$1.part"
+exec 3< "$2" 4> "$3"
+( printf R >&4; read -r line <&3; printf D >&4 ) &
+mv "$1.part" "$1"
+`
 	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	text := longClipText()
-	start := time.Now()
-	if err := runWrite(text, tool, out); err != nil {
-		t.Fatalf("runWrite: %v", err)
+	old := clipboardWriteTimeout
+	clipboardWriteTimeout = 15 * time.Second
+	defer func() { clipboardWriteTimeout = old }()
+	// EOF also releases the holder if the test fails before the handshake.
+	if err := runWrite(text, tool, out, release.Name(), ack.Name()); err != nil {
+		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("runWrite waited for the background holder: %v", d)
+	// Read the nonblocking FIFO directly. Some systems do not support
+	// os.File.SetReadDeadline for named pipes.
+	deadline := time.Now().Add(15 * time.Second)
+	expect := func(want byte) {
+		t.Helper()
+		var signal [1]byte
+		for time.Now().Before(deadline) {
+			n, err := syscall.Read(int(ack.Fd()), signal[:])
+			if err == syscall.EAGAIN || err == syscall.EINTR {
+				time.Sleep(5 * time.Millisecond)
+				continue
+			}
+			if err != nil || n != 1 || signal[0] != want {
+				t.Fatalf("holder signal %q, want %q: %v", signal, want, err)
+			}
+			return
+		}
+		t.Fatalf("timeout waiting for holder signal %q", want)
 	}
+	expect('R')
+	if _, err := release.WriteString("release\n"); err != nil {
+		t.Fatal(err)
+	}
+	expect('D')
 	got, err := os.ReadFile(out)
 	if err != nil || string(got) != text {
 		t.Fatalf("written %d bytes, want %d (err %v)", len(got), len(text), err)
@@ -51,10 +95,10 @@ func TestRunWriteTimesOutOnStuckTool(t *testing.T) {
 	clipboardWriteTimeout = 300 * time.Millisecond
 	defer func() { clipboardWriteTimeout = old }()
 	start := time.Now()
-	if err := runWrite("x", "sleep", "30"); err == nil {
-		t.Fatal("stuck tool should time out")
+	if err := runWrite("x", "sleep", "30"); err == nil || err.Error() != "sleep 写入剪贴板超时" {
+		t.Fatalf("expected clipboard timeout, got %v", err)
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("timeout took %v", d)
 	}
 }

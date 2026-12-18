@@ -132,7 +132,8 @@ final class CoreTests: XCTestCase {
     func testDictionaryDefersWhileComposingAndRejectsTraversal() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        // A timed-out worker may still be writing to the failed fixture.
+        defer { if testRun?.failureCount == 0 { try? FileManager.default.removeItem(at: root) } }
         try "installation_id: 'local'\n".write(to: root.appendingPathComponent("installation.yaml"), atomically: true, encoding: .utf8)
         var idle = false, triggered = 0
         let payload = Data("# data\nni hao\t你好\tc=1\n".utf8)
@@ -148,15 +149,15 @@ final class CoreTests: XCTestCase {
         var published: [Data] = []
         sync.connected { published.append($0) }
         sync.syncNow()
-        drain(sync)
+        try drain(sync)
         XCTAssertEqual(triggered, 1); XCTAssertTrue(published.isEmpty)
         idle = true; sync.syncNow()
-        drain(sync)
+        try drain(sync)
         XCTAssertEqual(published, [payload])
         sync.receive(from: "../escape", text: payload)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escape").path))
         sync.receive(from: "other_device", text: payload)
-        drain(sync)
+        try drain(sync)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("sync/other_device/\(QiDictSync.file)")), payload)
         sync.disconnected()
     }

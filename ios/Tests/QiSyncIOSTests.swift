@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import XCTest
+@testable import YiQiCore
 
 // C2, C3, C5, C7: iOS 端加密协议、临时密码密钥交换、服务器地址解析与输入方式状态测试。
 final class QiSyncIOSTests: XCTestCase {
@@ -55,9 +56,22 @@ final class QiSyncIOSTests: XCTestCase {
 }
 
 extension QiSyncIOSTests {
+    private func drain(_ sync: QiDictSync) throws {
+        let done = XCTestExpectation(description: "dictionary worker, main delivery and checkpoint")
+        sync.worker.async {
+            DispatchQueue.main.async { sync.worker.async { done.fulfill() } }
+        }
+        guard XCTWaiter.wait(for: [done], timeout: 15) == .completed else {
+            sync.disconnected()
+            XCTFail("Dictionary worker did not drain")
+            throw URLError(.timedOut)
+        }
+    }
+
     func testHiddenKeyboardUsesBackgroundEngineAndTransferOnlyNeverTriggers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        // A timed-out worker may still be writing to the failed fixture.
+        defer { if testRun?.failureCount == 0 { try? FileManager.default.removeItem(at: root) } }
         let own = root.appendingPathComponent("sync/local/\(QiDictSync.file)")
         try FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("installation_id: local\n".utf8).write(to: root.appendingPathComponent("installation.yaml"))
@@ -65,11 +79,14 @@ extension QiSyncIOSTests {
         try data.write(to: own)
         try data.write(to: root.appendingPathComponent("rime_frost.userdb"))
         let app = QiDictSync(userDir: root, trigger: nil)
+        app.first = 3600
+        defer { app.disconnected() }
         let uploaded = expectation(description: "transfer cached export")
         app.connected { bytes in XCTAssertEqual(bytes, data); uploaded.fulfill() }
         app.receive(from: "peer", text: data)
         app.syncNow()
-        wait(for: [uploaded], timeout: 3)
+        try drain(app)
+        wait(for: [uploaded], timeout: 15)
         app.disconnected()
         let ran = expectation(description: "background sync and export")
         let keyboard = QiDictSync(userDir: root) {
@@ -78,15 +95,21 @@ extension QiSyncIOSTests {
             try! Data("new export".utf8).write(to: own, options: .atomic)
             return true
         }
+        keyboard.first = 3600
+        defer { keyboard.disconnected(); keyboard.setKeyboardVisible(true) }
+        var exports = 0
         keyboard.connected { bytes in
             XCTAssertEqual(bytes, Data("new export".utf8))
+            exports += 1
             ran.fulfill()
         }
         keyboard.setKeyboardVisible(true)
         keyboard.syncNow()
+        try drain(keyboard)
+        XCTAssertEqual(exports, 0)
         keyboard.setKeyboardVisible(false)
-        wait(for: [ran], timeout: 3)
-        keyboard.disconnected()
-        keyboard.setKeyboardVisible(true)
+        try drain(keyboard)
+        wait(for: [ran], timeout: 15)
+        XCTAssertEqual(exports, 1)
     }
 }

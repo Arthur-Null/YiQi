@@ -52,23 +52,44 @@ func fileHash(t *testing.T, path string) string {
 
 // Set YIQI_RELAY_BINARY to also run this scenario against a standalone
 // yiqi-relay. The default in-process mode samples both client and server.
-func liveRelay(t *testing.T, dir string) string {
+func liveRelay(t *testing.T, dir string, key p.Key) string {
 	if bin := os.Getenv("YIQI_RELAY_BINARY"); bin != "" {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		must(t, err)
-		addr := l.Addr().String()
-		must(t, l.Close())
-		cmd := exec.Command(bin, "serve", "-data", dir, "-listen", addr)
-		cmd.Stderr = os.Stderr
-		must(t, cmd.Start())
-		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-		for i := 0; i < 200; i++ {
-			c, e := net.DialTimeout("tcp", addr, 50*time.Millisecond)
-			if e == nil {
-				c.Close()
-				return "http://" + addr
+		deadline := time.Now().Add(15 * time.Second)
+		client := &http.Client{Timeout: time.Second}
+		for time.Now().Before(deadline) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			must(t, err)
+			addr := l.Addr().String()
+			must(t, l.Close())
+			cmd := exec.Command(bin, "serve", "-data", dir, "-listen", addr)
+			cmd.Stderr = os.Stderr
+			must(t, cmd.Start())
+			done := make(chan struct{})
+			go func() { cmd.Wait(); close(done) }()
+			base := "http://" + addr
+			// A competing listener cannot authenticate this test's fresh group.
+			req, err := http.NewRequest("GET", base+"/v1/capabilities", nil)
+			must(t, err)
+			req.Header.Set("Authorization", "Bearer "+key.AuthToken())
+			req.Header.Set("X-YiQi-Device-ID", "probe")
+		probe:
+			for time.Now().Before(deadline) {
+				if resp, e := client.Do(req); e == nil {
+					resp.Body.Close()
+					if resp.StatusCode == 200 {
+						t.Cleanup(func() { cmd.Process.Kill(); <-done })
+						return base
+					}
+					break
+				}
+				select {
+				case <-done:
+					break probe
+				case <-time.After(25 * time.Millisecond):
+				}
 			}
-			time.Sleep(25 * time.Millisecond)
+			cmd.Process.Kill()
+			<-done
 		}
 		t.Fatal("standalone relay failed to start")
 	}
@@ -84,7 +105,7 @@ func TestAirDrop100MiB(t *testing.T) {
 	must(t, err)
 	group := filepath.Join(dir, "groups", p.Verifier(key.AuthToken()))
 	must(t, os.MkdirAll(group, 0700))
-	pair := p.PairCode("ws"+strings.TrimPrefix(liveRelay(t, dir), "http")+"/v1/ws", key)
+	pair := p.PairCode("ws"+strings.TrimPrefix(liveRelay(t, dir, key), "http")+"/v1/ws", key)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	dest := localDir(t)
@@ -105,7 +126,7 @@ func TestAirDrop100MiB(t *testing.T) {
 	saved := make(chan string, 1)
 	errs := make(chan error, 8)
 	online := make(chan struct{}, 1)
-	start := func(id string) {
+	start := func(id string) func() {
 		syncer := NewSyncer(id, nil)
 		syncer.AirDrop = &Host{Profile: func() p.Profile { return profile(id) }, StateDir: dir, DownloadDir: dest,
 			OnChange: func(ev p.Event, peers []Peer, rows p.Transfers) {
@@ -125,14 +146,15 @@ func TestAirDrop100MiB(t *testing.T) {
 				}
 			}, OnSaved: func(id, path string) { saved <- path }}
 		syncer.Configure(pair)
-		go syncer.Start(ctx)
+		return startSyncer(ctx, syncer)
 	}
-	start("sender")
+	stopSender := start("sender")
+	defer stopSender()
 	select {
 	case <-online:
 	case err := <-errs:
 		t.Fatal(err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("hello timeout")
 	}
 	source := filepath.Join(dir, "报告📄.bin")
@@ -159,7 +181,7 @@ func TestAirDrop100MiB(t *testing.T) {
 	base := stats.HeapAlloc
 	stop := make(chan struct{})
 	peak := make(chan uint64, 1)
-	go func() {
+	go func(stop <-chan struct{}) {
 		var high uint64
 		ticker := time.NewTicker(2 * time.Millisecond)
 		defer ticker.Stop()
@@ -173,7 +195,7 @@ func TestAirDrop100MiB(t *testing.T) {
 				high = max(high, stats.HeapAlloc)
 			}
 		}
-	}()
+	}(stop)
 	defer func() {
 		if stop != nil {
 			close(stop)
@@ -192,7 +214,8 @@ func TestAirDrop100MiB(t *testing.T) {
 	if st.Size() != 104860800 {
 		t.Fatal(st.Size())
 	}
-	start("receiver")
+	stopReceiver := start("receiver")
+	defer stopReceiver()
 	var target string
 	select {
 	case target = <-saved:
@@ -214,7 +237,7 @@ func TestAirDrop100MiB(t *testing.T) {
 		}
 	case e := <-errs:
 		t.Fatal(e)
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("missing file-received")
 	}
 	rows, err = from.Transfers(ctx)

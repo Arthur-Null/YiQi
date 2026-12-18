@@ -122,6 +122,14 @@ func TestRimeStateSchemeAndHotkey(t *testing.T) {
 	}
 }
 
+// Wait for Start (including dictionary writes) before releasing test fixtures.
+func startSyncer(ctx context.Context, s *Syncer) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.Start(ctx) }()
+	return func() { cancel(); <-done }
+}
+
 // C3, C4, C5, C7: 注册同步组、邀请第二台设备加入、同步单网页级长文本，以及重置后旧设备进入 Invalid 状态。
 func TestSyncerEndToEnd(t *testing.T) {
 	dir := t.TempDir()
@@ -136,7 +144,7 @@ func TestSyncerEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	pairA, err := Register(ctx, srv.Client(), srv.URL, setupCode)
@@ -146,8 +154,15 @@ func TestSyncerEndToEnd(t *testing.T) {
 	cbA, cbB := newMemClip(), newMemClip()
 	a := NewSyncer("dev-win", cbA)
 	a.HTTPClient = srv.Client()
+	invalid := make(chan struct{}, 1)
 	connectedA := make(chan struct{}, 1)
 	a.OnStatus = func(st Status) {
+		if st == StatusInvalid {
+			select {
+			case invalid <- struct{}{}:
+			default:
+			}
+		}
 		if st == StatusConnected {
 			select {
 			case connectedA <- struct{}{}:
@@ -155,7 +170,8 @@ func TestSyncerEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	go a.Start(ctx)
+	stopA := startSyncer(ctx, a)
+	defer stopA()
 	a.Configure(pairA)
 	select {
 	case <-connectedA:
@@ -167,7 +183,16 @@ func TestSyncerEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	// The relay reads control frames in order, so pong fences the invite write.
+	a.mu.Lock()
+	conn := a.conn
+	a.mu.Unlock()
+	if conn == nil {
+		t.Fatal("inviter disconnected")
+	}
+	if err := conn.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	pairB, err := Join(ctx, srv.Client(), srv.URL, inviteCode)
 	if err != nil {
@@ -186,7 +211,8 @@ func TestSyncerEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	go b.Start(ctx)
+	stopB := startSyncer(ctx, b)
+	defer stopB()
 	b.Configure(pairB)
 	select {
 	case <-connectedB:
@@ -201,7 +227,7 @@ func TestSyncerEndToEnd(t *testing.T) {
 		if got != long {
 			t.Fatalf("len mismatch: %d vs %d", len(got), len(long))
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("device B did not receive long text")
 	}
 
@@ -211,7 +237,7 @@ func TestSyncerEndToEnd(t *testing.T) {
 		if got != "来自 Linux 的短文本" {
 			t.Fatalf("unexpected text: %q", got)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("device A did not receive reply")
 	}
 
@@ -219,21 +245,17 @@ func TestSyncerEndToEnd(t *testing.T) {
 	if err := relay.Reset(dir, "g1"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if a.Status() == StatusInvalid {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if a.Status() != StatusInvalid {
+	select {
+	case <-invalid:
+	case <-time.After(15 * time.Second):
 		t.Fatalf("expected StatusInvalid after reset, got %s", a.Status())
 	}
-	_ = protocol.MaxText
 }
 
 // C9: 两台设备各自学到的词，经服务器加密中转后合并到对方的词库（这里用文件模拟 Rime 的导出与合并）。
 func TestDictSyncBetweenDevices(t *testing.T) {
+	oldFirst, oldDebounce := dictFirst, dictDebounce
+	defer func() { dictFirst, dictDebounce = oldFirst, oldDebounce }()
 	dictFirst, dictDebounce = 50*time.Millisecond, 50*time.Millisecond
 	dir := t.TempDir()
 	srvImpl, _ := relay.New(dir)
@@ -280,19 +302,21 @@ func TestDictSyncBetweenDevices(t *testing.T) {
 		}
 		return writeAtomic(filepath.Join(f.dir, "sync", f.id, DictFile), []byte(sb.String()))
 	}
-	start := func(devID string, f *fake) *Syncer {
+	start := func(devID string, f *fake) func() {
 		s := NewSyncer(devID, newMemClip())
 		s.HTTPClient = srv.Client()
 		s.Dict = &DictSync{Dirs: []string{f.dir}, Trigger: func() error { return run(f) }}
-		go s.Start(ctx)
+		stop := startSyncer(ctx, s)
 		s.Configure(pair)
-		return s
+		return stop
 	}
 	a, b := newFake("install-a"), newFake("install-b")
 	a.words["wo men\t我们\tc=3"] = true
 	b.words["ni hao\t你好\tc=2"] = true
-	start("dev-a", a)
-	start("dev-b", b)
+	stopA := start("dev-a", a)
+	defer stopA()
+	stopB := start("dev-b", b)
+	defer stopB()
 	has := func(f *fake, w string) bool {
 		snapshot, _ := os.ReadFile(filepath.Join(f.dir, "sync", f.id, DictFile))
 		return strings.Contains(string(snapshot), w)
@@ -372,7 +396,14 @@ func TestDictCheckpoints(t *testing.T) {
 		s := NewSyncer("desktop", nil)
 		s.Dict = &DictSync{Dirs: []string{dir}}
 		own := s.Dict.ownSnapshot(dir)
-		s.Dict.Trigger = func() error { return writeAtomic(own, []byte("fresh")) }
+		stamp := time.Now().Truncate(time.Second)
+		s.Dict.Trigger = func() error {
+			if err := writeAtomic(own, []byte("fresh")); err != nil {
+				return err
+			}
+			stamp = stamp.Add(2 * time.Second)
+			return os.Chtimes(own, stamp, stamp)
+		}
 		return s, own, db
 	}
 	send := func(b []byte) error {

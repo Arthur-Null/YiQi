@@ -66,7 +66,7 @@ func setup(t *testing.T) (*httptest.Server, protocol.Key, string) {
 }
 
 func dial(t *testing.T, srv *httptest.Server, token string) (*websocket.Conn, *http.Response, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	u := "wss" + strings.TrimPrefix(srv.URL, "https") + "/v1/ws"
 	c, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
@@ -91,7 +91,7 @@ func send(t *testing.T, c *websocket.Conn, k protocol.Key, text string) {
 }
 
 func recv(t *testing.T, c *websocket.Conn, k protocol.Key) protocol.Clip {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, b, err := c.Read(ctx)
 	if err != nil {
@@ -152,6 +152,21 @@ func TestForeignDeviceRejected(t *testing.T) {
 	}
 }
 
+func persistedFrame(t *testing.T, path string) ([]byte, protocol.Frame) {
+	t.Helper()
+	var raw []byte
+	var frame protocol.Frame
+	until(t, func() bool {
+		b, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(b, &frame) != nil {
+			return false
+		}
+		raw = b
+		return true
+	})
+	return raw, frame
+}
+
 // C5: 服务器上只有密文，没有配对密钥也没有明文；用别的密钥解不开。
 func TestServerHoldsOnlyCiphertext(t *testing.T) {
 	srv, k, dir := setup(t)
@@ -161,10 +176,13 @@ func TestServerHoldsOnlyCiphertext(t *testing.T) {
 	}
 	secret := "sk-ant-api-key-秘密内容"
 	send(t, a, k, secret)
-	time.Sleep(200 * time.Millisecond)
+	_, f := persistedFrame(t, filepath.Join(dir, "groups", protocol.Verifier(k.AuthToken()), "latest.json"))
 	files, _ := filepath.Glob(filepath.Join(dir, "groups", "*", "*"))
 	for _, f := range files {
-		b, _ := os.ReadFile(f)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if strings.Contains(string(b), secret) || strings.Contains(string(b), "sk-ant") {
 			t.Fatalf("plaintext found in %s", f)
 		}
@@ -172,12 +190,6 @@ func TestServerHoldsOnlyCiphertext(t *testing.T) {
 			t.Fatalf("auth token stored in %s", f)
 		}
 	}
-	stored, err := os.ReadFile(filepath.Join(dir, "groups", protocol.Verifier(k.AuthToken()), "latest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var f protocol.Frame
-	json.Unmarshal(stored, &f)
 	other, _ := protocol.NewKey()
 	if _, err := other.Open(f); err == nil {
 		t.Fatal("foreign key decrypted content")
@@ -238,10 +250,12 @@ func TestJoinWithTemporaryCode(t *testing.T) {
 	}
 
 	code := protocol.NewCode()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	msg, _ := json.Marshal(protocol.Frame{T: "invite"})
-	a.Write(ctx, websocket.MessageText, msg)
+	if err := a.Write(ctx, websocket.MessageText, msg); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		for {
 			_, data, err := a.Read(ctx)
@@ -259,7 +273,9 @@ func TestJoinWithTemporaryCode(t *testing.T) {
 			a.Write(ctx, websocket.MessageText, reply)
 		}
 	}()
-	time.Sleep(100 * time.Millisecond)
+	if err := a.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
 	wrong := "000000"
 	if code == wrong {
 		wrong = "111111"

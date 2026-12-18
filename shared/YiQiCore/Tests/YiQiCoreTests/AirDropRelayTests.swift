@@ -36,18 +36,41 @@ final class AirDropRelayTests: XCTestCase {
         guard build.terminationStatus == 0 else { return XCTFail("Go relay build failed") }
 
         func start(_ enabled: Bool) async throws -> (Process, QiKey) {
-            let address = "127.0.0.1:\(Int.random(in: 20000...59000))"
-            let key = QiKey(server: URL(string: "ws://" + address + "/v1/ws")!)
-            let dir = root.appendingPathComponent(address)
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            try Data(key.verifier.utf8).write(to: dir.appendingPathComponent("verifier"))
-            let relay = Process()
-            relay.executableURL = binary
-            relay.arguments = ["serve", "-listen", address, "-data", dir.path, "-airdrop=\(enabled)", "-reserve-bytes=0"]
-            try relay.run()
-            try await Task.sleep(nanoseconds: 300_000_000)
-            XCTAssertTrue(relay.isRunning)
-            return (relay, key)
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                let address = "127.0.0.1:\(Int.random(in: 20000...59000))"
+                let key = QiKey(server: URL(string: "ws://" + address + "/v1/ws")!)
+                let dir = root.appendingPathComponent(address)
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                try Data(key.verifier.utf8).write(to: dir.appendingPathComponent("verifier"))
+                let relay = Process()
+                relay.executableURL = binary
+                relay.arguments = ["serve", "-listen", address, "-data", dir.path, "-airdrop=\(enabled)", "-reserve-bytes=0"]
+                try relay.run()
+                var ready = false
+                defer {
+                    if !ready {
+                        if relay.isRunning { relay.terminate() }
+                        relay.waitUntilExit()
+                    }
+                }
+                var request = URLRequest(url: URL(string: "http://" + address + "/v1/capabilities")!,
+                                         cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+                request.setValue("Bearer " + key.authToken, forHTTPHeaderField: "Authorization")
+                request.setValue("probe", forHTTPHeaderField: "X-YiQi-Device-ID")
+                while relay.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+                    if let (_, response) = try? await URLSession.shared.data(for: request) {
+                        guard let http = response as? HTTPURLResponse,
+                              http.statusCode == (enabled ? 200 : 404),
+                              http.value(forHTTPHeaderField: "Cache-Control") == "no-store",
+                              relay.isRunning else { break }
+                        ready = true
+                        return (relay, key)
+                    }
+                    try await Task.sleep(nanoseconds: 25_000_000)
+                }
+            }
+            throw URLError(.timedOut)
         }
         let (legacy, oldKey) = try await start(false)
         defer { legacy.terminate(); legacy.waitUntilExit() }
@@ -67,18 +90,23 @@ final class AirDropRelayTests: XCTestCase {
         let kb = QiClipboardSync(clipboard: keyboard, storage: keyboard, role: .keyboard)
         let app = QiClipboardSync(clipboard: host, storage: host, role: .host)
         defer { kb.disconnect(); app.disconnect() }
-        var events = [QiAirDropEvent.Kind]()
+        let probed = expectation(description: "keyboard capability probe")
+        let online = expectation(description: "host devices-changed")
+        let received = expectation(description: "file-received")
+        let readyEvent = expectation(description: "file-ready")
+        let cancelledEvent = expectation(description: "file-cancelled")
+        var pending: [QiAirDropEvent.Kind: XCTestExpectation] = [
+            .devicesChanged: online, .fileReceived: received, .fileReady: readyEvent, .fileCancelled: cancelledEvent
+        ]
         var probes = 0
-        kb.onAirDropProbe = { if (try? $0.get()) == true { probes += 1 } }
-        app.onAirDropEvent = { events.append($0.t) }
+        kb.onAirDropProbe = {
+            if (try? $0.get()) == true { probes += 1; probed.fulfill() }
+        }
+        app.onAirDropEvent = { pending.removeValue(forKey: $0.t)?.fulfill() }
         kb.configure(key)
         app.configure(key)
-        for _ in 0..<100 {
-            if probes == 1 && events.contains(.devicesChanged) { break }
-            try await Task.sleep(nanoseconds: 30_000_000)
-        }
+        await fulfillment(of: [probed, online], timeout: 15)
         XCTAssertEqual(probes, 1)
-        XCTAssertTrue(events.contains(.devicesChanged))
         let devices = try await a.fetchDevices()
         XCTAssertEqual(devices.first { $0.id == "A1" }?.profile, profile)
         XCTAssertEqual(devices.first { $0.id == "A1" }?.online, true)
@@ -182,9 +210,7 @@ final class AirDropRelayTests: XCTestCase {
         try await a.removeDevice(id: "B2")
         let remaining = try await a.fetchDevices()
         XCTAssertEqual(remaining.map(\.id), ["A1"])
-        XCTAssertTrue(events.contains(.fileReceived))
-        XCTAssertTrue(events.contains(.fileReady))
-        XCTAssertTrue(events.contains(.fileCancelled))
+        await fulfillment(of: [received, readyEvent, cancelledEvent], timeout: 15)
     }
 }
 #endif

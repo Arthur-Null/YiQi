@@ -27,7 +27,12 @@ func TestLiveServer(t *testing.T) {
 	defer cancel()
 	post := func(path string, body any) (*http.Response, error) {
 		b, _ := json.Marshal(body)
-		return http.Post(httpBase+path, "application/json", strings.NewReader(string(b)))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpBase+path, strings.NewReader(string(b)))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return http.DefaultClient.Do(req)
 	}
 	dial := func(token string) (*websocket.Conn, *http.Response, error) {
 		c, resp, err := websocket.Dial(ctx, server, &websocket.DialOptions{
@@ -44,6 +49,7 @@ func TestLiveServer(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("register: %v %v", resp, err)
 	}
+	resp.Body.Close()
 	other, _ := protocol.NewKey()
 	if _, resp, err := dial(other.AuthToken()); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("foreign device not rejected: %v %v", resp, err)
@@ -54,7 +60,9 @@ func TestLiveServer(t *testing.T) {
 	}
 	code := protocol.NewCode()
 	msg, _ := json.Marshal(protocol.Frame{T: "invite"})
-	a.Write(ctx, websocket.MessageText, msg)
+	if err := a.Write(ctx, websocket.MessageText, msg); err != nil {
+		t.Fatal(err)
+	}
 	joinSeen := make(chan bool, 1)
 	go func() {
 		for {
@@ -74,9 +82,23 @@ func TestLiveServer(t *testing.T) {
 			}
 		}
 	}()
-	time.Sleep(time.Second)
 	priv, _ := protocol.NewEphemeral()
-	resp, err = post("/v1/join", protocol.Frame{T: "join", D: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())})
+	deadline := time.Now().Add(15 * time.Second)
+	for delay := 25 * time.Millisecond; ; delay = min(delay*2, 500*time.Millisecond) {
+		resp, err = post("/v1/join", protocol.Frame{T: "join", D: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())})
+		if err != nil || resp.StatusCode != http.StatusNotFound {
+			break
+		}
+		resp.Body.Close()
+		if time.Now().Add(delay).After(deadline) {
+			t.Fatal("invite registration timeout")
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(delay):
+		}
+	}
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("join: %v %v", resp, err)
 	}
@@ -93,7 +115,6 @@ func TestLiveServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
 	long := strings.Repeat("公网中转的网页级长文本测试。", 3000)
 	fr, _ := k.Seal(protocol.Clip{ID: "x", From: "a", TS: 1, Text: long})
 	data, _ := json.Marshal(fr)

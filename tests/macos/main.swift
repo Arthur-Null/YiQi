@@ -5,7 +5,8 @@ import AppKit
 let server = CommandLine.arguments[1]
 let setupCode = CommandLine.arguments[2]
 let long = try! String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8)
-let pa = NSPasteboard(name: .init("qi-test-a")), pb = NSPasteboard(name: .init("qi-test-b"))
+let runID = UUID().uuidString
+let pa = NSPasteboard(name: .init("qi-test-a-\(runID)")), pb = NSPasteboard(name: .init("qi-test-b-\(runID)"))
 pa.clearContents(); pb.clearContents()
 
 func wait(_ what: String, _ cond: () -> Bool) {
@@ -31,9 +32,19 @@ let a = ClipboardSync(pasteboard: pa, deviceID: "mac-a")
 a.configure(ka)
 wait("a-connected") { a.status == .connected }
 let code = a.startInvite()!
-RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
 var joined: Result<QiKey, Pairing.Failure>?
-Pairing.join(server: server, code: code == "000000" ? "111111" : "000000") { joined = $0 }
+let inviteDeadline = ProcessInfo.processInfo.systemUptime + 12
+func tryWrongCode(_ delay: TimeInterval) {
+    Pairing.join(server: server, code: code == "000000" ? "111111" : "000000") { result in
+        if case .failure(.noInvite) = result, ProcessInfo.processInfo.systemUptime < inviteDeadline {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { tryWrongCode(min(delay * 2, 0.5)) }
+        } else {
+            joined = result
+        }
+    }
+}
+tryWrongCode(0.025)
 wait("join-wrong-code-rejected") { if case .failure(.wrongCode) = joined { return true }; return false }
 joined = nil
 Pairing.join(server: server, code: code) { joined = $0 }
@@ -69,5 +80,6 @@ wait("dict-from-phone-stored") {
 }
 print("DICT-OK")
 fflush(stdout)
-RunLoop.main.run(until: Date().addingTimeInterval(1))
+a.disconnect(); b.disconnect()
+pa.releaseGlobally(); pb.releaseGlobally()
 exit(0)

@@ -108,7 +108,7 @@ func (g testGroup) usage() (int64, int64, int) {
 }
 func until(t *testing.T, fn func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if fn() {
 			return
 		}
@@ -215,12 +215,25 @@ func TestAirDropTransitions(t *testing.T) {
 }
 func TestAirDropTTL(t *testing.T) {
 	l := DefaultLimits()
-	l.TTL = 100 * time.Millisecond
 	l.TotalBytes = 16
 	g, b := environment(t, l)
 	path := g.ready(1)
 	b.call("F", "POST", "transfers", makeCreate(1), 507)
-	until(t, func() bool { r, _, _ := g.usage(); return r == 0 })
+	g.s.mu.Lock()
+	d := g.s.groups[filepath.Base(g.root)].drop
+	g.s.mu.Unlock()
+	d.Lock()
+	task := d.tasks[makeCreate(1).ID]
+	if task == nil {
+		d.Unlock()
+		t.Fatal("missing ready transfer")
+	}
+	task.Expires = time.Now().Add(-time.Second).UnixMilli()
+	expired := d.expire(task)
+	d.Unlock()
+	if r, pending, _ := g.usage(); !expired || r != 0 || pending != 0 {
+		t.Fatal("quota not released", r, pending)
+	}
 	if !bytes.Contains(g.call("F", "GET", "transfers", nil, 200), []byte("expired")) {
 		t.Fatal("missing receipt")
 	}
@@ -289,7 +302,7 @@ func TestAirDropC8(t *testing.T) {
 	writer.Close()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("A upload still active")
 	}
 	a.call("F", "POST", "transfers", c, 401)

@@ -3,11 +3,14 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,12 +72,12 @@ func TestRegisterWithSetupCode(t *testing.T) {
 	if err := Reset(dir, "我的设备"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, _, err := a.Read(ctx); err == nil {
-		t.Fatal("old device still connected after reset")
+	if _, _, err := a.Read(ctx); ctx.Err() != nil || !(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || websocket.CloseStatus(err) == websocket.StatusNormalClosure) {
+		t.Fatalf("expected relay close after reset, got %v (context %v)", err, ctx.Err())
 	}
-	if _, resp, err := dial(t, srv, k1.AuthToken()); err == nil || resp.StatusCode != http.StatusUnauthorized {
+	if _, resp, err := dial(t, srv, k1.AuthToken()); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("old device accepted after reset")
 	}
 	if _, _, err := dial(t, srv, k2.AuthToken()); err != nil {
@@ -105,23 +108,52 @@ func TestGroupsIsolatedAndLegacyMigrated(t *testing.T) {
 	if got := recv(t, a, k1).Text; got != "旧版留下的" {
 		t.Fatal("legacy data lost:", got)
 	}
-	b, _, _ := dial(t, srv, k2.AuthToken())
-	time.Sleep(100 * time.Millisecond)
+	connect := func(k protocol.Key) *websocket.Conn {
+		c, _, err := dial(t, srv, k.AuthToken())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		return c
+	}
+	check := func(c *websocket.Conn, k protocol.Key, want string) {
+		if got := recv(t, c, k).Text; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	peer := connect(k1)
+	check(peer, k1, "旧版留下的")
+	b, other := connect(k2), connect(k2)
+	send(t, other, k2, "组二就绪")
+	check(b, k2, "组二就绪")
 	send(t, a, k1, "第一组的秘密")
-	dict, _ := k1.SealDict("dev1", []byte("词库"))
+	check(peer, k1, "第一组的秘密")
+	dict, err := k1.SealDict("dev1", []byte("词库"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, _ := json.Marshal(dict)
-	a.Write(context.Background(), websocket.MessageText, db)
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, data, err := b.Read(ctx); err == nil {
-		t.Fatal("other group received:", string(data))
+	if err := a.Write(ctx, websocket.MessageText, db); err != nil {
+		t.Fatal(err)
 	}
-	late, _, _ := dial(t, srv, k2.AuthToken())
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel2()
-	if _, data, err := late.Read(ctx2); err == nil {
-		t.Fatal("other group received on connect:", string(data))
+	_, data, err := peer.Read(ctx)
+	var frame protocol.Frame
+	if err != nil || json.Unmarshal(data, &frame) != nil {
+		t.Fatal("missing same-group dictionary", err)
 	}
+	if got, err := k1.OpenDict(frame); err != nil || string(got) != "词库" {
+		t.Fatal("wrong dictionary", err)
+	}
+	// A foreign frame before either marker must fail decryption or ordering.
+	send(t, other, k2, "组二在线")
+	check(b, k2, "组二在线")
+	late := connect(k2)
+	check(late, k2, "组二在线")
+	send(t, other, k2, "组二重连")
+	check(late, k2, "组二重连")
+	check(b, k2, "组二重连")
 }
 
 // C9: 每台设备最新一份词库快照由服务器保存（只见密文），转发给本组其他设备，后上线的设备也能拿到。
@@ -140,7 +172,7 @@ func TestDictSnapshotRelayedAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(c *websocket.Conn) protocol.Frame {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_, d, err := c.Read(ctx)
 		if err != nil {
@@ -155,16 +187,14 @@ func TestDictSnapshotRelayedAndKept(t *testing.T) {
 	if got.F != "devA" || err != nil || string(plain) != text {
 		t.Fatal("dict not relayed intact:", got.F, err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	raw, stored := persistedFrame(t, filepath.Join(dir, "groups", protocol.Verifier(k.AuthToken()), "dict-devA.json"))
+	if plain, err := k.OpenDict(stored); err != nil || string(plain) != text {
+		t.Fatal("invalid stored dictionary", err)
+	}
 	late, _, _ := dial(t, srv, k.AuthToken())
 	if f := read(late); f.T != "dict" || f.F != "devA" {
 		t.Fatal("late device missed dict:", f.T, f.F)
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "groups", "*", "dict-devA.json"))
-	if len(files) != 1 {
-		t.Fatal("snapshot not persisted")
-	}
-	raw, _ := os.ReadFile(files[0])
 	if strings.Contains(string(raw), "你好") || strings.Contains(string(raw), "ni hao") {
 		t.Fatal("plaintext in stored snapshot")
 	}

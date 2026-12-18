@@ -116,8 +116,17 @@ func TestMacClientInterop(t *testing.T) {
 				if c.Text != long || c.From != "mac-a" {
 					t.Fatalf("other device got %d bytes from %q", len(c.Text), c.From)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(15 * time.Second):
 				t.Fatal("other device got nothing")
+			}
+			// A remote clip also tells Swift that its export has reached this peer.
+			select {
+			case text := <-dicts:
+				if string(text) != "# Rime user dictionary\n#@/tick\t1\nni hao\t你好\tc=1\n" {
+					t.Fatalf("mac dict snapshot: %q", text)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("mac device sent no dict snapshot")
 			}
 			fr, _ := k.Seal(protocol.Clip{ID: "o1", From: "phone", TS: time.Now().UnixMilli() + 1000, Text: "来自另一台设备"})
 			b, _ := json.Marshal(fr)
@@ -126,14 +135,6 @@ func TestMacClientInterop(t *testing.T) {
 			df, _ := k.SealDict("phone", []byte("wo men\t我们\tc=3\n"))
 			db, _ := json.Marshal(df)
 			other.Write(ctx, websocket.MessageText, db)
-			select {
-			case text := <-dicts:
-				if string(text) != "# Rime user dictionary\n#@/tick\t1\nni hao\t你好\tc=1\n" {
-					t.Fatalf("mac dict snapshot: %q", text)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("mac device sent no dict snapshot")
-			}
 		}
 	}
 	if err := peer.Wait(); err != nil {

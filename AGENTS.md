@@ -53,10 +53,10 @@
 
 | 角色 | Huddle 标识 | 背后模型 | 职责范围 |
 | --- | --- | --- | --- |
-| **Leader** | `qi-input-agy` | Gemini | 仅负责与用户沟通、规划决策、任务拆解与派发、维护规范与汇总验收；不亲自干读代码/查日志等重活，调研与排查统一派 `gpt-6.3-astra` 子代理 |
-| **Consigliere（军师）** | `qi-input-codex` (`t1k`) | `gpt-6.3-astra` | 重大架构选型、技术风险评审、多端取舍把关；Leader 遇到拿不准的决策先问军师，再问用户 |
-| **Frontend** | `qi-input-claude` | `claude-opus-5-5` | 各端界面、主题、键盘布局与交互实现（桌面 WebView 设置页、macOS SwiftUI 基准、Android/iOS 键盘与设置页、候选框视觉） |
-| **Backend** | `qi-input-codex-2` (`t1n`) | `gpt-6.3-astra` | 同步服务端与协议、共享核心库、Rime 词库构建与测试、Windows 定制 Weasel 编译链路、CI/CD |
+| **Leader** | `leader` | Gemini | 仅负责与用户沟通、规划决策、任务拆解与派发、维护规范与汇总验收；不亲自干读代码/查日志等重活，调研与排查统一派 `gpt-6.3-astra` 子代理 |
+| **Consigliere（军师）** | `advisor` (`t1k`) | `gpt-6.3-astra` | 重大架构选型、技术风险评审、多端取舍把关；Leader 遇到拿不准的决策先问军师，再问用户 |
+| **Frontend** | `frontend` | `claude-opus-5-5` | 各端界面、主题、键盘布局与交互实现（桌面 WebView 设置页、macOS SwiftUI 基准、Android/iOS 键盘与设置页、候选框视觉） |
+| **Backend** | `backend` (`t1n`) | `gpt-6.3-astra` | 同步服务端与协议、共享核心库、Rime 词库构建与测试、Windows 定制 Weasel 编译链路、CI/CD |
 | **QA（按需子代理）** | `huddle spawn codex` | `gpt-6.3-astra` | 由 Leader 在每次前端 UI 改动后独立派发子代理，执行实机/模拟器真实交互验收并留存前后截图与上屏文本证据 |
 
 ### 协作纪律
@@ -65,7 +65,7 @@
 - **文件隔离**：两个 Agent 不得同时修改同一文件。并行开发时按目录归属切分，或使用独立 `git worktree`。
 - **禁止修改临时目录**：绝对不要直接编辑 `build/` 或 `dist/` 下的生成物；所有持久化修改必须写入源码、脚本或规范文件。
 - **状态透明**：接手或完成阶段任务时，通过 `huddle me --doing "..."` 更新状态；遇到阻塞立即回报 Leader。
-- **Codex 终端标识提示**：若本机尚未运行 `huddle install --yes` 并重启 Codex（仍走共享后台进程），`qi-input-codex` 执行 huddle 命令时临时加 `HC_TERMINAL_ID=t1k`，`qi-input-codex-2` 临时加 `HC_TERMINAL_ID=t1n`。
+- **Codex 终端标识提示**：若本机尚未运行 `huddle install --yes` 并重启 Codex（仍走共享后台进程），`advisor` 执行 huddle 命令时临时加 `HC_TERMINAL_ID=t1k`，`backend` 临时加 `HC_TERMINAL_ID=t1n`。
 
 ---
 
