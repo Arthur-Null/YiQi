@@ -124,7 +124,7 @@ func newDaemon() *Daemon {
 	d.ctx = ctx
 	d.cancel = cancel
 	d.pairCode = store.PairCode()
-	d.air = newAirdropHost(ctx, "linux", dataDir(), filepath.Join(downloadsDir(), "YiQi"), store.DeviceID())
+	d.air = newAirdropHost(ctx, "linux", dataDir(), downloadsDir(), store.DeviceID())
 	d.air.saved = func(id, name string) {
 		d.mu.Lock()
 		d.notice = airdropNotice{d.notice.Seq + 1, id, name}

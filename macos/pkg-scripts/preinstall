@@ -1,4 +1,11 @@
 #!/bin/bash
-# C1: 清掉上次安装可能残留的待复制副本，确保这次复制的是新版
-/bin/rm -rf "/Library/Application Support/YiQi/YiQiInput.app"
-exit 0
+set -euo pipefail
+scripts=$(cd "$(dirname "$0")" && pwd)
+source "$scripts/session.sh"
+"$scripts/InputMethodInstaller" prepare "$3"
+umask 077
+transaction=$(/usr/bin/uuidgen)
+echo "$transaction" > /private/var/run/im.yiqi.upgrade.id
+if session_user; then
+  run_tis snapshot "$transaction"
+fi

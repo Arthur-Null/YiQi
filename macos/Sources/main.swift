@@ -9,12 +9,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var window: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        let first = !FileManager.default.fileExists(atPath: Store.dir.appendingPathComponent("welcomed").path)
+        // C1: 先消费安装器留下的升级状态，决定恢复输入法的方式：没换本体就不碰 TIS，
+        // 升级前已启用就在后台重试恢复，用户停用的保持停用；首次安装才直接切换过去。
+        let recovery = InputSourceRecovery.shared
+        recovery.onNeedsAttention = { [weak self] in self?.openSettings() }
+        let upgraded = recovery.start(firstLaunch: first)
+        // 部署标记按输入法数据指纹迁移 / 检查，必须在读到升级状态之后
         Rime.cleanUpLegacyData()
         LoginItem.ensure()
         NSApp.mainMenu = editMenu()
-        let first = !FileManager.default.fileExists(atPath: Store.dir.appendingPathComponent("welcomed").path)
-        // C1: 每次启动都确认输入法已登记并启用，第一次还直接切换过去
-        let ready = Rime.ensureInputSource(select: first)
+        // 升级后的后台启动不因输入法状态或未入组弹窗抢焦点：恢复超时才由 onNeedsAttention 打开设置窗口
+        let needsSetup = !upgraded && (recovery.state == .needsManualSetup || recovery.state == .missingBundle)
         // C2: 输入法下拉菜单里的「一炁输入法设置…」通过这个通知打开设置窗口
         DistributedNotificationCenter.default().addObserver(forName: .init("im.yiqi.app.openSettings"), object: nil,
                                                             queue: .main) { [weak self] _ in self?.openSettings() }
@@ -24,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         AirDrop.setUpNotifications(delegate: self)
         if CommandLine.arguments.contains("--airdrop") { model.page = .airdrop } // 菜单打开时 YiQi 还没运行：启动后直接进隔空传送页
         let background = CommandLine.arguments.contains("--background")
-        if first || !ready || model.pairCode == nil || !background {
+        // 不带 --background 的启动是用户自己打开的（或菜单「隔空传送…」），照常显示窗口
+        if first || needsSetup || !background || (!upgraded && model.pairCode == nil) {
             FileManager.default.createFile(atPath: Store.dir.appendingPathComponent("welcomed").path, contents: nil)
             openSettings()
         }

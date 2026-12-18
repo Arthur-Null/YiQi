@@ -81,7 +81,7 @@ struct AirDropView: View {
                                 transferRow(r, fresh: false)
                             }
                         }
-                        hint("收到的文件自动保存到下载目录中的 YiQi 文件夹。文件经你的服务器加密中转，默认保留 24 小时。")
+                        hint("收到的文件自动保存到「下载」文件夹。文件经你的服务器加密中转，默认保留 24 小时。")
                     }
                 }
                 .padding(20)

@@ -98,7 +98,7 @@ func newApp(version string) *App {
 	syncer := client.NewSyncer(store.DeviceID(), clip)
 	syncer.Dict = &client.DictSync{Dirs: []string{rimeUserDir()}, Trigger: syncRimeUserData}
 	ctx, cancel := context.WithCancel(context.Background())
-	air := newAirdropHost(ctx, "windows", appDataDir(), filepath.Join(downloadsDir(), "YiQi"), store.DeviceID())
+	air := newAirdropHost(ctx, "windows", appDataDir(), downloadsDir(), store.DeviceID())
 	syncer.AirDrop = air.clientHost()
 
 	a := &App{

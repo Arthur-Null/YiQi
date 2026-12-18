@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import YiQiCore
 
 final class Model: ObservableObject {
     enum Page { case home, airdrop }
@@ -16,9 +17,11 @@ final class Model: ObservableObject {
     @Published var inviteDeadline = Date()
     @Published var hotkey: Hotkey = Rime.hotkey
     @Published var recording = false
-    @Published var inputSourceReady = Rime.inputSourceEnabled
-    @Published var update: Updater.Release?
+    // C1: 输入法状态由 InputSourceRecovery 维护（恢复中 / 已就绪 / 用户停用 / 需手动添加 / 本体缺失）
+    @Published var inputSource: InputSourceState = InputSourceRecovery.shared.state
+    @Published var update: QiReleaseChecker.Release?
     @Published var updateMessage: String?
+    @Published var installPhase: UpdateInstallPhase = .idle
     @Published var betaUpdates = Store.betaUpdates {
         didSet { Store.betaUpdates = betaUpdates; checkUpdate(manual: true) }
     }
@@ -26,9 +29,20 @@ final class Model: ObservableObject {
     // 隔空传送：常驻进程持有，关掉设置窗口照常后台收发
     let air = AirDrop()
     private var monitor: Any?
+    private var bag: Set<AnyCancellable> = []
+    static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+
+    /// 下载、校验、授权、安装进行中：禁止重复点击。
+    var installing: Bool {
+        switch installPhase {
+        case .downloading, .verifying, .authorizing, .installing: return true
+        case .idle, .failed: return false
+        }
+    }
 
     init() {
         sync.dict = DictSync()
+        InputSourceRecovery.shared.$state.removeDuplicates().sink { [weak self] s in self?.inputSource = s }.store(in: &bag)
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Rime.checkDeployment() }
         sync.onStatus = { [weak self] s in
             self?.status = s
@@ -44,39 +58,43 @@ final class Model: ObservableObject {
             guard let self else { return }
             let s = Rime.scheme
             if self.scheme != s { self.scheme = s }
-            let ready = Rime.inputSourceEnabled
-            if self.inputSourceReady != ready {
-                self.inputSourceReady = ready
-                // C1: 用户刚在系统设置里添加好，立即切换过去并部署词库
-                if ready {
-                    Rime.ensureInputSource(select: true)
-                    Rime.deploy()
-                }
-            }
+            // C1: 只读轮询；首次安装用户刚手动添加才切换过去，升级恢复与用户自己重新启用都不抢当前输入法
+            InputSourceRecovery.shared.poll()
         }
     }
 
     var serverHost: String? { pairCode.flatMap(QiKey.init(pairCode:))?.server.host }
 
     func checkUpdate(manual: Bool = false) {
+        guard !installing else { return } // 安装进行中不换掉正在装的版本
         if manual { updateMessage = "正在检查…" }
-        Updater.check(includeBeta: Store.betaUpdates) { [weak self] r, ok in
-            self?.update = r
-            if manual || self?.updateMessage == "正在检查…" {
-                self?.updateMessage = r != nil ? nil : (ok ? "已是最新版本" : "暂时无法检查更新，请稍后再试")
+        Updater.check(includeBeta: Store.betaUpdates) { [weak self] r in
+            DispatchQueue.main.async {
+                guard let self, !self.installing else { return }
+                if self.update != r { self.installPhase = .idle }
+                self.update = r
+                if manual || self.updateMessage == "正在检查…" {
+                    self.updateMessage = r != nil ? nil : "已是最新版本"
+                }
+                // C2: 告诉输入法下拉菜单是否显示「有新版本」
+                let flag = Store.dir.appendingPathComponent("update-available.txt")
+                if let r { try? r.version.write(to: flag, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: flag) }
             }
-            // C2: 告诉输入法下拉菜单是否显示「有新版本」
-            let flag = Store.dir.appendingPathComponent("update-available.txt")
-            if let r { try? r.version.write(to: flag, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: flag) }
         }
     }
 
+    /// 一键更新：下载 → 校验签名 → 系统授权 → 安装并自动重启，各阶段由 Updater 回报。
     func installUpdate() {
-        guard let r = update else { return }
-        updateMessage = "正在下载 \(r.version)…"
-        Updater.install(r) { [weak self] err in
-            self?.updateMessage = err ?? "安装程序已打开，按提示完成安装即可（需要输入一次电脑密码）。"
+        guard let r = update, !installing else { return }
+        installPhase = .downloading(0)
+        Updater.install(r) { [weak self] phase in
+            DispatchQueue.main.async { self?.installPhase = phase }
         }
+    }
+
+    func openUpdatePage() {
+        guard let r = update else { return }
+        Updater.openInBrowser(r)
     }
 
     func choose(_ s: Scheme) {
@@ -255,32 +273,8 @@ struct SettingsView: View {
 
     private var home: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let u = model.update {
-                Card {
-                    HStack {
-                        Text("有新版本 \(u.version)（当前 \(Updater.current)）").font(.headline)
-                        Spacer()
-                        Button("下载并安装") { model.installUpdate() }.buttonStyle(.borderedProminent)
-                    }
-                    if let m = model.updateMessage { note(m) }
-                }
-            }
-            if !Rime.squirrelInstalled || !model.inputSourceReady {
-                Card {
-                    if !Rime.squirrelInstalled {
-                        Text("还没有装好输入法本体，请重新打开安装包。").foregroundStyle(.red)
-                    } else if !model.inputSourceReady {
-                        // C1: 新版 macOS 需要用户在系统设置里添加一次输入法，这里一步步引导
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("还差一步：把一炁添加到系统输入法").font(.headline).foregroundStyle(.red)
-                            Text("1. 点下面的「打开输入法设置」\n2. 在「文字输入」的「输入法」一行点「编辑…」，再点左下角的 +\n3. 左边选「简体中文」，右边选「一炁输入法」，点「添加」")
-                                .font(.callout).fixedSize(horizontal: false, vertical: true)
-                            note("如果列表里找不到「一炁输入法」：第一次安装后需要注销并重新登录一次 Mac，系统才会列出它。添加好后这里会自动消失，一炁会直接切换过去。")
-                            Button("打开输入法设置") { Rime.openInputSourceSettings() }.buttonStyle(.borderedProminent)
-                        }
-                    }
-                }
-            }
+            if let u = model.update { updateCard(u) }
+            inputSourceCard
             Card(title: "输入方式") {
                     Picker("", selection: Binding(get: { model.scheme }, set: { model.choose($0) })) {
                         ForEach(Scheme.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -298,6 +292,13 @@ struct SettingsView: View {
                         }
                     }
                     note("快捷键需包含 Ctrl 或 Option（F1–F12 可单独使用）。也可以点菜单栏的一炁图标，选「切换至全拼 / 小鹤双拼」。")
+                    if model.inputSource == .userDisabled {
+                        // 用户自己停用的：只轻提示，不弹「还差一步」
+                        HStack(spacing: 6) {
+                            note("一炁输入法目前没有在系统输入法中启用。")
+                            Button("打开输入法设置") { Rime.openInputSourceSettings() }.buttonStyle(.link).font(.callout)
+                        }
+                    }
             }
 
             Card(title: "剪贴板与词库同步") {
@@ -352,9 +353,10 @@ struct SettingsView: View {
                 if model.update == nil, let m = model.updateMessage {
                     Text(m).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("版本 \(Updater.current)").font(.caption).foregroundStyle(.secondary)
+                Text("版本 \(Model.appVersion)").font(.caption).foregroundStyle(.secondary)
                 Toggle("接受测试版更新", isOn: $model.betaUpdates).toggleStyle(.checkbox).controlSize(.small)
-                Button("检查更新") { model.checkUpdate(manual: true) }.controlSize(.small)
+                    .disabled(model.installing)
+                Button("检查更新") { model.checkUpdate(manual: true) }.controlSize(.small).disabled(model.installing)
             }
         }
 
@@ -362,6 +364,70 @@ struct SettingsView: View {
         .frame(width: 560)
         .background(QiColor.canvas)
         .tint(QiColor.accent)
+    }
+
+    // C1: 恢复期间只显示进度，不提前弹「还差一步」；确认超时或首次安装确实需要时才给系统设置引导
+    @ViewBuilder private var inputSourceCard: some View {
+        switch model.inputSource {
+        case .missingBundle:
+            Card { Text("还没有装好输入法本体，请重新打开安装包。").foregroundStyle(QiColor.danger) }
+        case .checking, .recovering:
+            Card {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.inputSource == .recovering ? "正在恢复输入法状态…" : "正在检查输入法…").font(.callout)
+                }
+            }
+        case .needsManualSetup:
+            Card {
+                // C1: 新版 macOS 需要用户在系统设置里添加一次输入法，这里一步步引导
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("还差一步：把一炁添加到系统输入法").font(.headline).foregroundStyle(QiColor.danger)
+                    Text("1. 点下面的「打开输入法设置」\n2. 在「文字输入」的「输入法」一行点「编辑…」，再点左下角的 +\n3. 左边选「简体中文」，右边选「一炁输入法」，点「添加」")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    note("如果列表里找不到「一炁输入法」：第一次安装后需要注销并重新登录一次 Mac，系统才会列出它。添加好后这里会自动消失。")
+                    Button("打开输入法设置") { Rime.openInputSourceSettings() }.buttonStyle(.borderedProminent)
+                }
+            }
+        case .ready, .userDisabled:
+            EmptyView()
+        }
+    }
+
+    // 一键更新卡片：真实下载进度、校验、授权、安装；失败给出原因、「重试」与「前往下载页手动安装」
+    private func updateCard(_ u: QiReleaseChecker.Release) -> some View {
+        Card {
+            HStack {
+                Text("有新版本 \(u.version)（当前 \(Model.appVersion)）").font(.headline)
+                Spacer()
+                if model.installPhase == .idle {
+                    Button("下载并安装") { model.installUpdate() }.buttonStyle(.borderedProminent)
+                } else if model.installing {
+                    Button("正在更新…") {}.buttonStyle(.borderedProminent).disabled(true)
+                }
+            }
+            switch model.installPhase {
+            case .idle:
+                if let m = model.updateMessage { note(m) }
+            case .downloading(let p):
+                let v = min(max(p, 0), 1)
+                ProgressView(value: v)
+                note("正在下载… \(Int((v * 100).rounded()))%")
+            case .verifying:
+                HStack(spacing: 8) { ProgressView().controlSize(.small); note("正在校验签名…") }
+            case .authorizing:
+                HStack(spacing: 8) { ProgressView().controlSize(.small); note("请在系统弹窗中授权安装…") }
+            case .installing:
+                HStack(spacing: 8) { ProgressView().controlSize(.small); note("正在安装更新，完成后将自动重启…") }
+            case .failed(let msg):
+                Text(msg.isEmpty ? "更新失败，请重试。" : msg)
+                    .font(.callout).foregroundStyle(QiColor.danger).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("重试") { model.installUpdate() }.buttonStyle(.borderedProminent)
+                    Button("前往下载页手动安装") { model.openUpdatePage() }
+                }
+            }
+        }
     }
 
     private func inviteView(_ code: String) -> some View {

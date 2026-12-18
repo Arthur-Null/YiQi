@@ -5,7 +5,7 @@ import YiQiCore
 
 // 隔空传送 V1（docs/SPEC_UX.md §4，协议 docs/SPEC_PROTOCOL.md §5）——macOS 是桌面三端的基准。
 // 由常驻的 YiQi 进程持有：关掉设置窗口后照常收发；收到 file-ready 或重连时自动下载、校验、解密，
-// 保存到 ~/Downloads/YiQi 后确认，并发系统通知（可「在访达中显示」）。
+// 直接保存到系统下载目录 ~/Downloads 后确认，并发系统通知（可「在访达中显示」）。
 
 // 所有状态只在主线程改动；后台任务只在完成或进度回调时切回主线程（同 ClipboardSync 的做法）。
 final class AirDrop: ObservableObject, @unchecked Sendable {
@@ -76,8 +76,8 @@ final class AirDrop: ObservableObject, @unchecked Sendable {
     }
 
     static let maxBytes = 104_857_600
+    // 新收的文件直接放进系统下载目录；历史记录里旧版存在 Downloads/YiQi 的文件仍按原路径定位，不搬迁
     static let downloadDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("YiQi")
 
     @Published private(set) var phase: Phase = .unpaired
     @Published private(set) var selfName: String
@@ -635,7 +635,7 @@ final class AirDrop: ObservableObject, @unchecked Sendable {
             guard ok else { return }
             let c = UNMutableNotificationContent()
             c.title = url.lastPathComponent
-            c.body = "文件已保存到下载目录中的 YiQi 文件夹"
+            c.body = "文件已保存到下载目录"
             c.categoryIdentifier = savedCategory
             c.userInfo = ["path": url.path]
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))

@@ -160,7 +160,14 @@ func (a *AirDrop) Receive(ctx context.Context, t p.Transfer, dir string) (string
 		if err != nil || p.DecodeJSON(raw, &v) != nil {
 			return "", p.ErrInvalid
 		}
-		if filepath.Dir(v.Path) == dir && v.matches(ctx, e) {
+		// Pending receipts may still point into the former Downloads/YiQi folder.
+		parent := filepath.Dir(v.Path)
+		allowed := parent == dir
+		if parent == filepath.Join(dir, "YiQi") {
+			st, err := os.Lstat(parent)
+			allowed = err == nil && st.IsDir() && !reparse(st)
+		}
+		if allowed && filepath.Clean(v.Path) == v.Path && v.matches(ctx, e) {
 			return ack(v.Path)
 		}
 	} else if !os.IsNotExist(err) {

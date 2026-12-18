@@ -2,6 +2,7 @@
 # C1, C6: 编译「一炁输入法」本体（基于鼠须管 1.1.2 源码），输出 build/macos/YiQiInput.app
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/macos/signing.sh"
 B="$ROOT/build/macos/inputmethod"
 SQUIRREL_TAG=1.1.2
 LIBRIME_COMMIT=a251145d3aafa33871824a40bbec04c966bd8b56
@@ -50,8 +51,7 @@ echo | "$ROOT/build/rime_harness" "$ROOT/build/rime-data" "$PRE" "$PRE/build" de
 mkdir -p "$SHARED/build"
 cp "$PRE"/build/*.bin "$SHARED/build/"
 
-S=/tmp/yiqi-icons-$$
-mkdir -p "$S"
+S=$(mktemp -d)
 swiftc -O -o "$S/gen" "$ROOT/macos/inputmethod/icons.swift"
 "$S/gen" "$S"
 iconutil -c icns "$S/YiQi.iconset" -o "$APP/Contents/Resources/YiQi.icns"
@@ -59,13 +59,36 @@ cp "$S/yiqi.pdf" "$APP/Contents/Resources/yiqi.pdf"
 cp "$APP/Contents/Resources/YiQi.icns" "$ROOT/build/macos/YiQi.icns"
 rm -rf "$S"
 
-python3 - "$REL/Contents/Info.plist" "$APP" "$VERSION" <<'PY'
-import plistlib, sys, copy, pathlib
+# Strip upstream signing blobs (including their timestamps) before fingerprinting.
+while IFS= read -r -d '' lib; do
+  codesign --remove-signature "$lib"
+done < <(find "$APP/Contents/Frameworks" -type f -print0)
+
+python3 - "$REL/Contents/Info.plist" "$APP" "$VERSION" "$ROOT" "$SIGNING_POLICY" "$(git -C "$B/src" rev-parse HEAD)" "$LIBRIME_COMMIT" <<'PY'
+import copy, hashlib, pathlib, plistlib, sys
 src, app, version = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+root = pathlib.Path(sys.argv[4])
+policy, commit, librime = sys.argv[5:]
+
+def hash_files(domain, files):
+    h = hashlib.sha256(domain.encode() + b"\0")
+    for name, path in sorted(files):
+        h.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
+
+def tree(base, folder):
+    return [(str(f.relative_to(base)), f) for f in (base / folder).rglob("*") if f.is_file()]
+
+data = hash_files("v1", tree(root, "rime") + [("qi_data_version.txt", app / "Contents/SharedSupport/qi_data_version.txt")])
+inputs = ["macos/inputmethod/" + f for f in ["build.sh", "patch.py", "icons.swift"]] + ["scripts/rime_data.sh"]
+# Hash shipped library bytes before re-signing. Never include output paths or companion version.
+fingerprint = hash_files("|".join([policy, "arm64", commit, librime, data]),
+                         tree(app, "Contents/Frameworks") + [(f, root / f) for f in inputs])
 p = plistlib.load(open(src, "rb"))
 for k in [k for k in p if k.startswith("SU") or k.startswith("DT") or k == "BuildMachineOSBuild" or k == "CFBundleIconName"]:
     del p[k]
 p.update({
+    "YiQiDataFingerprint": data, "YiQiInputFingerprint": fingerprint,
     "CFBundleExecutable": "YiQiInput", "CFBundleIdentifier": "im.yiqi.inputmethod.YiQi", "CFBundleName": "YiQiInput",
     "CFBundleDisplayName": "一炁输入法", "CFBundleVersion": version, "CFBundleShortVersionString": version,
     "CFBundleIconFile": "YiQi", "InputMethodConnectionName": "YiQiInput_Connection",
@@ -87,5 +110,8 @@ for lang, name in [("en", "YiQi"), ("zh-Hans", "一炁输入法"), ("zh-Hant", "
                    "im.yiqi.inputmethod.YiQi.Hans": name}, open(d / "InfoPlist.strings", "wb"))
 PY
 rm -f "$APP/Contents/Resources/rime.pdf" "$APP/Contents/Resources/Rime.icns"
-codesign --force --deep -s - "$APP"
+while IFS= read -r -d '' lib; do
+  sign_code "$lib"
+done < <(find "$APP/Contents/Frameworks" -type f -print0)
+sign_code "$APP"
 echo "$APP"

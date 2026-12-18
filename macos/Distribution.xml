@@ -3,7 +3,7 @@
     <title>一炁输入法</title>
     <!-- 安装脚本使用当前系统的 /Applications 和 /Library 绝对路径。 -->
     <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
-    <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
     <choices-outline>
         <line choice="default">
             <line choice="im.yiqi.app"/>

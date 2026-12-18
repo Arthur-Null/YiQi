@@ -152,6 +152,6 @@ airdrop: {
 
 ### 7.4 宿主行为
 
-- 收件全自动：收到 `file-ready`、启动与重连时，把 ready 的文件流式下载、校验、解密，保存到下载目录下的 `YiQi` 文件夹（Windows 取 Known Folder `FOLDERID_Downloads`，Linux 取 XDG `XDG_DOWNLOAD_DIR`，缺省 `~/Downloads`），然后确认并发系统通知「文件已保存到下载目录中的 YiQi 文件夹」，点击可在资源管理器 / 文件管理器中定位。
+- 收件全自动：收到 `file-ready`、启动与重连时，把 ready 的文件流式下载、校验、解密，直接保存到系统下载目录根目录（Windows 取 Known Folder `FOLDERID_Downloads`，Linux 取 XDG `XDG_DOWNLOAD_DIR`，缺省 `~/Downloads`），然后确认并发系统通知「文件已保存到下载目录」，点击可在资源管理器 / 文件管理器中定位。
 - 发送前宿主侧核对：只接受单个普通文件（文件夹或多个文件 →「一次只能发送一个文件」），不超过 100 MiB（恰好 104857600 字节允许）。
 - 浏览器预览：`index.html?state=airdrop&view=airdrop`（另有 `airdropUpgrade`）。

@@ -42,7 +42,14 @@ public enum QiReleaseChecker {
     public struct Release: Equatable, Sendable {
         public var version: String
         public var download: URL
-        public init(version: String, download: URL) { self.version = version; self.download = download }
+        public var digest: String?
+        public var size: Int64?
+        public init(version: String, download: URL, digest: String? = nil, size: Int64? = nil) {
+            self.version = version
+            self.download = download
+            self.digest = digest
+            self.size = size
+        }
     }
     public static let releases = URL(string: "https://api.github.com/repos/Arthur-Null/YiQi/releases?per_page=10")!
 
@@ -52,7 +59,7 @@ public enum QiReleaseChecker {
     }
 
     public static func select(data: Data, assetName: String, current: String, includeBeta: Bool) throws -> Release? {
-        struct Asset: Decodable { let name: String; let browser_download_url: URL }
+        struct Asset: Decodable { let name: String; let browser_download_url: URL; let digest: String?; let size: Int64? }
         struct Entry: Decodable { let tag_name: String; let draft: Bool; let prerelease: Bool; let assets: [Asset] }
         let entries = try JSONDecoder().decode([Entry].self, from: data)
         var selected: Release?
@@ -63,7 +70,8 @@ public enum QiReleaseChecker {
                   isNewer(entry.tag_name, than: current) else { continue }
             let tag = entry.tag_name.hasPrefix("v") ? String(entry.tag_name.dropFirst()) : entry.tag_name
             if selected == nil || isNewer(tag, than: selected!.version) {
-                selected = Release(version: tag, download: asset.browser_download_url)
+                selected = Release(version: tag, download: asset.browser_download_url,
+                                   digest: asset.digest, size: asset.size)
             }
         }
         return selected

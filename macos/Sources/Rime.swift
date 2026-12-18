@@ -16,6 +16,7 @@ enum Rime {
     static let inputMethodApp = "/Library/Input Methods/YiQiInput.app"
     static let squirrel = inputMethodApp + "/Contents/MacOS/YiQiInput"
     static let sharedDir = URL(fileURLWithPath: inputMethodApp + "/Contents/SharedSupport")
+    static let parentID = "im.yiqi.inputmethod.YiQi"
     static let sourceID = "im.yiqi.inputmethod.YiQi.Hans"
     private static let stateFile = userDir.appendingPathComponent("qi_schema.txt")
 
@@ -38,9 +39,11 @@ enum Rime {
     }
 
     // C2: 旧版把词库与配置复制进了用户目录，现在它们随输入法本体提供；
-    // 删除用户目录里这些旧副本（用户改过的保留），之后重新部署，只做一次。
+    // 删除用户目录里这些旧副本（用户改过的保留），之后重新部署。每份输入法数据（指纹）只做一次。
     static func cleanUpLegacyData() {
-        let marker = Store.dir.appendingPathComponent("rime-cleaned-\(version)")
+        let fp = dataFingerprint
+        migrateLegacyMarkers(fp)
+        let marker = Store.dir.appendingPathComponent("rime-cleaned-\(fp)")
         if !FileManager.default.fileExists(atPath: marker.path) {
             cleanUp(userDir: userDir, shared: sharedDir)
             ensureUserCopies()
@@ -49,12 +52,90 @@ enum Rime {
         checkDeployment()
     }
 
-    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    private static var deployed: URL { Store.dir.appendingPathComponent("rime-deployed-\(version)") }
-    private static var request: URL { Store.dir.appendingPathComponent("rime-request-\(version)") }
+    // 部署标记绑定输入法本体里的数据指纹（YiQiDataFingerprint），而不是伴侣自己的版本号：
+    // 只更新伴侣、输入法没换时，标记仍然有效，不会无意义地重新部署。
+    private static let fingerprintPrefixes = ["fp-", "im-", "mt-"]
+
+    static var dataFingerprint: String {
+        let plist = URL(fileURLWithPath: inputMethodApp + "/Contents/Info.plist")
+        let info = NSDictionary(contentsOf: plist) as? [String: Any]
+        if let fp = info?["YiQiDataFingerprint"] as? String, !fp.isEmpty { return "fp-" + safeName(fp) }
+        if let v = info?["CFBundleShortVersionString"] as? String, !v.isEmpty {
+            return "im-" + safeName(v + "-" + (info?["CFBundleVersion"] as? String ?? ""))
+        }
+        if let m = (try? FileManager.default.attributesOfItem(atPath: plist.path))?[.modificationDate] as? Date {
+            return "mt-\(Int(m.timeIntervalSince1970))"
+        }
+        return "mt-0"
+    }
+
+    private static func safeName(_ s: String) -> String {
+        let ok = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        let cleaned = String(s.map { ok.contains($0) ? $0 : "_" })
+        if cleaned.count <= 80 { return cleaned }
+        return SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static var deployed: URL { Store.dir.appendingPathComponent("rime-deployed-\(dataFingerprint)") }
+    private static var request: URL { Store.dir.appendingPathComponent("rime-request-\(dataFingerprint)") }
     private static var lastRequest = Date.distantPast
 
+    /// 首次升级到按指纹记标记的版本：如果旧版按伴侣版本号记下的部署成功标记还在，
+    /// 且输入法本体没有换过，就承接下来，避免一次无意义的重新部署。
+    private static func migrateLegacyMarkers(_ fp: String) {
+        let fm = FileManager.default
+        let newDeployed = Store.dir.appendingPathComponent("rime-deployed-\(fp)")
+        guard !fm.fileExists(atPath: newDeployed.path) else { return }
+        let names = (try? fm.contentsOfDirectory(atPath: Store.dir.path)) ?? []
+        func legacy(_ prefix: String) -> [URL] {
+            names.filter { n in
+                guard n.hasPrefix(prefix) else { return false }
+                let rest = n.dropFirst(prefix.count)
+                return !fingerprintPrefixes.contains { rest.hasPrefix($0) }
+            }
+            .map { Store.dir.appendingPathComponent($0) }
+            .sorted { modified($0) > modified($1) }
+        }
+        guard let old = legacy("rime-deployed-").first else { return }
+        let unchanged: Bool
+        if let u = InputSourceRecovery.shared.upgrade {
+            unchanged = !u.inputMethodReplaced
+        } else {
+            // 没有安装器留下的升级状态时，以旧标记是否晚于当前输入法本体落盘来判断
+            unchanged = modified(old) >= inputMethodInstalled
+        }
+        guard unchanged else {
+            TISLog.write("deploy-marker: 输入法本体已更换，不承接旧标记 \(old.lastPathComponent)")
+            return
+        }
+        do {
+            try fm.copyItem(at: old, to: newDeployed)
+            TISLog.write("deploy-marker: 承接 \(old.lastPathComponent) → \(newDeployed.lastPathComponent)")
+        } catch {
+            TISLog.write("deploy-marker: 承接失败 \(error.localizedDescription)")
+            return
+        }
+        let newCleaned = Store.dir.appendingPathComponent("rime-cleaned-\(fp)")
+        if !legacy("rime-cleaned-").isEmpty, !fm.fileExists(atPath: newCleaned.path) {
+            fm.createFile(atPath: newCleaned.path, contents: nil)
+        }
+    }
+
+    private static func modified(_ u: URL) -> Date {
+        (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date ?? .distantPast
+    }
+
+    /// 输入法本体最近一次落盘的时间（取包目录与 Info.plist 的创建 / 修改时间中最晚的）。
+    private static var inputMethodInstalled: Date {
+        [inputMethodApp, inputMethodApp + "/Contents/Info.plist"].flatMap { path -> [Date] in
+            let a = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
+            return [a[.creationDate] as? Date, a[.modificationDate] as? Date].compactMap { $0 }
+        }.max() ?? .distantFuture
+    }
+
     static func checkDeployment() {
+        // 恢复输入法期间不启动部署，免得和系统重新登记输入法抢在一起
+        guard !InputSourceRecovery.shared.isRecovering else { return }
         guard !FileManager.default.fileExists(atPath: deployed.path) else { return }
         if let generation = try? String(contentsOf: request, encoding: .utf8),
            let record = MaintenanceRecord.read("deploy", in: userDir, generation: generation), record.result {
@@ -116,35 +197,77 @@ enum Rime {
 
     static var squirrelInstalled: Bool { FileManager.default.isExecutableFile(atPath: squirrel) }
 
-    private static func findSource(_ id: String) -> TISInputSource? {
+    // C1: 注册 / 启用 / 选中分开调用，每一步都把真实 OSStatus、目标 ID 和能力标记写进 tis-recovery.log。
+    // 每次都重新查询 TISInputSource，不缓存可能已失效的引用。
+    static func source(_ id: String) -> TISInputSource? {
         let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
         return (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
     }
 
-    // C1: 以系统的「已启用」列表为准；输入模式自身的启用属性在未添加时也可能显示为真
-    static var inputSourceEnabled: Bool {
-        guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else { return false }
-        return list.contains { s in
-            guard let p = TISGetInputSourceProperty(s, kTISPropertyInputSourceID) else { return false }
-            return (Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue() as String) == sourceID
-        }
+    private static func id(of s: TISInputSource) -> String? {
+        guard let p = TISGetInputSourceProperty(s, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue() as String
     }
 
-    // C1: 登记并尝试启用；新版 macOS 只接受用户在系统设置里添加第三方输入法，此时由设置窗口引导。
+    private static func flag(_ s: TISInputSource, _ key: CFString) -> String {
+        guard let p = TISGetInputSourceProperty(s, key) else { return "?" }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(p).takeUnretainedValue()) ? "1" : "0"
+    }
+
+    private static func capabilities(_ s: TISInputSource) -> String {
+        let parts = [
+            "enableCapable=" + flag(s, kTISPropertyInputSourceIsEnableCapable),
+            "selectCapable=" + flag(s, kTISPropertyInputSourceIsSelectCapable),
+            "enabled=" + flag(s, kTISPropertyInputSourceIsEnabled),
+            "selected=" + flag(s, kTISPropertyInputSourceIsSelected),
+        ]
+        return parts.joined(separator: " ")
+    }
+
+    /// 系统「已启用」列表里的输入源 ID；查询失败返回 nil。
+    static func enabledIDs() -> Set<String>? {
+        guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else { return nil }
+        return Set(list.compactMap(id(of:)))
+    }
+
+    // C1: 以系统的「已启用」列表为准；输入模式自身的启用属性在未添加时也可能显示为真
+    static var inputSourceEnabled: Bool { enabledIDs()?.contains(sourceID) ?? false }
+
+    static func currentSourceID() -> String? {
+        guard let s = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
+        return id(of: s)
+    }
+
     @discardableResult
-    static func ensureInputSource(select: Bool) -> Bool {
-        guard squirrelInstalled else { return false }
-        if findSource(sourceID) == nil {
-            TISRegisterInputSource(URL(fileURLWithPath: inputMethodApp) as CFURL)
+    static func register() -> OSStatus {
+        let status = TISRegisterInputSource(URL(fileURLWithPath: inputMethodApp) as CFURL)
+        let parent = source(parentID) != nil, mode = source(sourceID) != nil
+        TISLog.write("register \(inputMethodApp): OSStatus=\(status) parentFound=\(parent) modeFound=\(mode)")
+        return status
+    }
+
+    @discardableResult
+    static func enable(_ target: String) -> OSStatus? {
+        guard let s = source(target) else {
+            TISLog.write("enable \(target): 未找到输入源")
+            return nil
         }
-        if !inputSourceEnabled {
-            for id in ["im.yiqi.inputmethod.YiQi", sourceID] {
-                if let s = findSource(id) { TISEnableInputSource(s) }
-            }
+        let before = capabilities(s)
+        let status = TISEnableInputSource(s)
+        let after = source(target).map(capabilities) ?? "未找到"
+        TISLog.write("enable \(target): OSStatus=\(status) before{\(before)} after{\(after)}")
+        return status
+    }
+
+    @discardableResult
+    static func select(_ target: String) -> OSStatus? {
+        guard let s = source(target) else {
+            TISLog.write("select \(target): 未找到输入源")
+            return nil
         }
-        let ok = inputSourceEnabled
-        if ok && select, let s = findSource(sourceID) { TISSelectInputSource(s) }
-        return ok
+        let status = TISSelectInputSource(s)
+        TISLog.write("select \(target): OSStatus=\(status) \(capabilities(s)) current=\(currentSourceID() ?? "nil")")
+        return status
     }
 
     static func openInputSourceSettings() {

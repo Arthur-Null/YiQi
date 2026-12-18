@@ -6,11 +6,12 @@ PRE=()
 [ "${2:-}" = "--pre" ] && PRE=(--prerelease)
 V=$(cat "$ROOT/VERSION")
 "$ROOT/android/build.sh"
-if [ ${#PRE[@]} -gt 0 ]; then
-  ASSETS=("$ROOT/dist/YiQi-Android.apk")
-else
-  "$ROOT/macos/build.sh"
-  ASSETS=("$ROOT/dist/YiQi-macOS.pkg" "$ROOT/dist/YiQi-Android.apk")
+if [ ${#PRE[@]} -eq 0 ]; then
+  export YIQI_SIGNING="${YIQI_SIGNING:-required}"
+fi
+"$ROOT/macos/build.sh"
+ASSETS=("$ROOT/dist/YiQi-macOS.pkg" "$ROOT/dist/YiQi-Android.apk")
+if [ ${#PRE[@]} -eq 0 ]; then
   for extra in "$ROOT/dist/YiQi-Windows-Setup.exe" "$ROOT/dist/YiQi-Linux-x86_64.tar.gz" "$ROOT/dist/YiQi-Linux-amd64.deb" "$ROOT/dist/YiQi-iOS.ipa"; do
     [ -f "$extra" ] && ASSETS+=("$extra")
   done

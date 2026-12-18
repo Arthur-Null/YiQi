@@ -201,7 +201,7 @@ static void airdrop_maybe_notify(JSCValue *resp) {
         char *id = json_str(n, "id");
         char *name = json_str(n, "name");
         GNotification *note = g_notification_new("一炁输入法");
-        char *body = g_strdup_printf("文件已保存到下载目录中的 YiQi 文件夹\n%s", name);
+        char *body = g_strdup_printf("文件已保存到下载目录\n%s", name);
         g_notification_set_body(note, body);
         g_notification_add_button_with_target(note, "在文件管理器中打开", "app.airdrop-reveal", "s", id);
         g_notification_set_default_action_and_target(note, "app.airdrop-reveal", "s", id);

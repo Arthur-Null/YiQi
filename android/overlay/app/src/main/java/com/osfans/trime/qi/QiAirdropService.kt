@@ -31,7 +31,7 @@ import java.io.File
 /**
  * 隔空传送前台服务（foregroundServiceType="dataSync"）。只在用户发起上传或点「接收」时启动，
  * 显示进度通知与「取消」；所有传输结束立即 stopSelf()，绝不常驻空跑。
- * 收件：Android 10+ 写 MediaStore.Downloads 的 Download/YiQi/（IS_PENDING 写完再发布）；Android 7–9 写入用户经 SAF 选定的新文件。
+ * 收件：Android 10+ 写 MediaStore.Downloads 的 Download/ 根目录（IS_PENDING 写完再发布）；Android 7–9 写入用户经 SAF 选定的新文件。
  */
 class QiAirdropService : Service() {
     companion object {
@@ -40,7 +40,7 @@ class QiAirdropService : Service() {
         private const val ACTION_CANCEL = "im.yiqi.airdrop.CANCEL"
         private const val CHANNEL = "qi_airdrop"
         private const val NOTIFY_ID = 0x5951
-        const val SAVE_DIR = "Download/YiQi"
+        const val SAVE_DIR = "Download"
 
         /** uri 来自 ACTION_OPEN_DOCUMENT；读权限随 Intent 一并授予本服务。 */
         fun send(context: Context, to: String, uri: Uri, name: String, mime: String?, size: Long?) {
@@ -194,7 +194,7 @@ class QiAirdropService : Service() {
             contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/YiQi")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }) ?: run {
                 QiAirdropHub.updateJob(id) { it.copy(error = "无法在下载目录创建文件") }

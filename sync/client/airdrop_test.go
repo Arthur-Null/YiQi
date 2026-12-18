@@ -280,6 +280,14 @@ func TestProbe(t *testing.T) {
 	}
 }
 func TestNoPublishAndRetryACK(t *testing.T) {
+	testRetryACK(t, false)
+}
+
+func TestRetryACKAfterDownloadsMigration(t *testing.T) {
+	testRetryACK(t, true)
+}
+
+func testRetryACK(t *testing.T, migrate bool) {
 	key, _ := p.NewKey()
 	r := p.Route{ID: strings.Repeat("b", 32), From: "F", To: "D"}
 	hash := sha256.Sum256([]byte{1})
@@ -312,6 +320,9 @@ func TestNoPublishAndRetryACK(t *testing.T) {
 	now := time.Now().UnixMilli()
 	row := p.Transfer{Route: r, State: "ready", Committed: &now, Payload: &p.Payload{Size: 1, Count: 1, Next: 1, CipherSize: 17, EnvelopeCipher: c.EnvelopeCipher}}
 	dest := localDir(t)
+	if migrate {
+		dest = filepath.Join(dest, "YiQi")
+	}
 	if _, err = a.Receive(context.Background(), row, dest); err == nil {
 		t.Fatal("corruption accepted")
 	}
@@ -321,6 +332,9 @@ func TestNoPublishAndRetryACK(t *testing.T) {
 	path, err := a.Receive(context.Background(), row, dest)
 	if err == nil || path == "" {
 		t.Fatal(path, err)
+	}
+	if migrate {
+		dest = filepath.Dir(dest)
 	}
 	again, err := a.Receive(context.Background(), row, dest)
 	must(t, err)

@@ -221,7 +221,7 @@ class QiAirdropActivity : AppCompatActivity() {
         main.addView(
             label(
                 Build.VERSION.SDK_INT.let {
-                    if (it >= Build.VERSION_CODES.Q) "点「接收」后文件保存到「下载/YiQi」。" else "点「接收」后选择保存位置。"
+                    if (it >= Build.VERSION_CODES.Q) "点「接收」后文件保存到「下载」（Download）目录。" else "点「接收」后选择保存位置。"
                 } + "文件经你的服务器加密中转，默认保留 24 小时。",
                 12.5f,
                 cSub,
@@ -486,7 +486,7 @@ class QiAirdropActivity : AppCompatActivity() {
         if (moving && r.total > 0) stateText += " ${fmtSize(r.bytes)} / ${fmtSize(r.total)}"
         if (!r.error.isNullOrEmpty()) stateText += "：" + r.error
         if (r.kind == QiAirdropHub.Kind.Saved || r.kind == QiAirdropHub.Kind.SavedPending) {
-            val where = if (r.uri?.let(Uri::parse)?.authority == MediaStore.AUTHORITY) "下载/YiQi" else "所选位置"
+            val where = if (r.uri?.let(Uri::parse)?.authority == MediaStore.AUTHORITY) "下载目录" else "所选位置"
             stateText += " · 已保存到「$where」"
         }
         val foot = horizontal().apply { setPadding(0, dp(4), 0, 0) }

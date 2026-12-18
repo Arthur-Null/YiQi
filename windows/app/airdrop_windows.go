@@ -121,7 +121,7 @@ func (a *App) notifySaved(id, name string) {
 	nid.dwInfoFlags = niifInfo
 	title, _ := syscall.UTF16FromString("一炁输入法")
 	copy(nid.szInfoTitle[:len(nid.szInfoTitle)-1], title)
-	body, _ := syscall.UTF16FromString("文件已保存到下载目录中的 YiQi 文件夹\n" + name + "\n点此在资源管理器中打开")
+	body, _ := syscall.UTF16FromString("文件已保存到下载目录\n" + name + "\n点此在资源管理器中打开")
 	copy(nid.szInfo[:len(nid.szInfo)-1], body)
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }

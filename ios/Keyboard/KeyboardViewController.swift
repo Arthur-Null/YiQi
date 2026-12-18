@@ -112,6 +112,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // 收键盘时作废所有进行中的触摸（连删计时、气泡、退格状态），系统丢掉 ended 事件也不会残留
+        keyboardView.cancelAllTouches()
         stopPasteboardWatch()
         // 收键盘即销毁撤回快照
         discardUndo()

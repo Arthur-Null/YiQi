@@ -1122,9 +1122,12 @@ patch(KB + "KeyView.kt",
 # 主键盘四页（26 键 / 数字符号 / 九宫格数字 / 全符号）的退格键改用 5 态状态机：
 #   pending：按下不删字，400ms 后转 repeating；松手删 1 字
 #   repeating：立即删 1 字，此后每 80ms 删 1 字，手指移出退格热区（四周外扩 8dp）暂停；本次触摸不再能转为清空
-#   上滑 > 10dp 且纵向占优：暂停连删计时（回落再计时），慢速上滑途中不会突然连删
-#   armed：上滑 ≥ 24dp 且纵向 ≥ 横向 1.5 倍，取消连删并在退格正上方弹出「清空」预览、轻震，松手复核后清空
-#   cancelled：armed 后回拖到 dy > -8dp、横向反超纵向、多指竞争、切页 / 触摸取消，收起预览且零删除
+#   上滑 > 6dp 且 up ≥ |dx|×0.75：立即暂停连删计时（回到 6dp 以内且在热区内再计时），慢拉途中不会被连删抢跑；
+#     400ms 到期时再用最新触点复核：仍在热区且 up ≤ 6dp 才进入 repeating，否则保持 pending、不锁死清空
+#   armed：上滑 ≥ 20dp 且 up ≥ |dx|（覆盖 45° 拇指斜上弧线），取消连删并在退格正上方弹出「清空」预览、轻震，松手复核后清空
+#   cancelled：armed 后回拖到 up < 8dp 或 up < |dx|×0.75、多指竞争、切页 / 触摸取消，收起预览且零删除
+#   抬指（UP）结算前，pending / armed 先用抬指终点重新判定一次：快甩最后一帧没到阈值、终点到了也清空（预览停留约 120ms 再收）；
+#     MOVE 曾 armed、终点已回拖则取消，不误清
 # 只有原始触点就在退格键上的单指手势能清空（滑入退格、rollover 结算都不会触发）；密码框禁用（QiClear.isSecure）。
 # 表情面板底栏的退格是液体键盘自己的按键，不经过 KeyView，保持纯退格。
 GF = KB + "GestureFrame.kt"
@@ -1201,8 +1204,11 @@ patch(GF,
       "                }\n"
       "                if (qiBs != QI_BS_NONE) {\n"
       "                    isPressed = false\n"
+      "                    // 抬指终点复核：快甩最后一帧 MOVE 可能还没到阈值，回拖也可能只发生在最后一段\n"
+      "                    val qiArmedBefore = qiBs == QI_BS_ARMED\n"
+      "                    if (qiBs == QI_BS_PENDING || qiBs == QI_BS_ARMED) qiMoveBackspace(x, y)\n"
       "                    cancelJobs()\n"
-      "                    qiEndBackspace(true)\n"
+      "                    qiEndBackspace(true, lingerPreview = !qiArmedBefore && qiBs == QI_BS_ARMED)\n"
       "                    return true\n"
       "                }\n")
 patch(GF,
@@ -1239,6 +1245,11 @@ patch(GF,
       "        qiBsJob = lifecycleScope.launch {\n"
       "            delay(QI_REPEAT_DELAY_MS)\n"
       "            if (touchId != id || qiBs != QI_BS_PENDING || qiRepeatPaused) return@launch\n"
+      "            // 到期复核最新触点：已向上拉超过 6dp 或滑出退格热区时不进入连删、不锁死清空，等回到热区再计时\n"
+      "            if (!qiInHotZone() || startY - qiLastY > qiDp(QI_PAUSE_DP)) {\n"
+      "                qiRepeatPaused = true\n"
+      "                return@launch\n"
+      "            }\n"
       "            qiBs = QI_BS_REPEATING\n"
       "            qiClearAllowed = false\n"
       "            isLongPressed = true\n"
@@ -1262,22 +1273,22 @@ patch(GF,
       "        val up = startY - y\n"
       "        when (qiBs) {\n"
       "            QI_BS_PENDING -> when {\n"
-      "                qiClearAllowed && up >= qiDp(24f) && up >= abs(dx) * 1.5f && qiCanClear() -> {\n"
+      "                qiClearAllowed && up >= qiDp(QI_CLEAR_DP) && up >= abs(dx) * QI_CLEAR_DOMINANCE && qiCanClear() -> {\n"
       "                    qiBs = QI_BS_ARMED\n"
       "                    qiBsJob?.cancel()\n"
       "                    onQiClearPreview?.invoke(true)\n"
       "                    if (vibrateOnKeyPress) InputFeedbackManager.keyPressVibrate(this)\n"
       "                }\n"
-      "                up > qiDp(10f) && up > abs(dx) -> if (!qiRepeatPaused) {\n"
+      "                up > qiDp(QI_PAUSE_DP) && up >= abs(dx) * 0.75f -> if (!qiRepeatPaused) {\n"
       "                    qiRepeatPaused = true\n"
       "                    qiBsJob?.cancel()\n"
       "                }\n"
-      "                qiRepeatPaused && up <= qiDp(10f) -> {\n"
+      "                qiRepeatPaused && up <= qiDp(QI_PAUSE_DP) && qiInHotZone() -> {\n"
       "                    qiRepeatPaused = false\n"
       "                    qiScheduleRepeat(touchId)\n"
       "                }\n"
       "            }\n"
-      "            QI_BS_ARMED -> if (up < qiDp(8f) || up < abs(dx)) qiCancelBackspace()\n"
+      "            QI_BS_ARMED -> if (up < qiDp(8f) || up < abs(dx) * 0.75f) qiCancelBackspace()\n"
       "        }\n"
       "    }\n\n"
       "    private fun qiCancelBackspace() {\n"
@@ -1288,13 +1299,20 @@ patch(GF,
       "        isPressed = false\n"
       "    }\n\n"
       "    /** 松手（fire）或触摸取消时结算：pending 删 1 字，armed 复核后清空，其余状态零删除 */\n"
-      "    private fun qiEndBackspace(fire: Boolean) {\n"
+      "    private fun qiEndBackspace(fire: Boolean, lingerPreview: Boolean = false) {\n"
       "        val phase = qiBs\n"
       "        qiBs = QI_BS_NONE\n"
       "        qiBsJob?.cancel()\n"
       "        qiRepeatPaused = false\n"
       "        isLongPressed = false\n"
-      "        if (phase == QI_BS_ARMED) onQiClearPreview?.invoke(false)\n"
+      "        if (phase == QI_BS_ARMED) {\n"
+      "            // 抬指瞬间才进入清空的快甩：「清空」预览停留约 120ms 再收（不阻塞清空与「撤回」胶囊）\n"
+      "            if (lingerPreview) {\n"
+      "                postDelayed({ if (qiBs != QI_BS_ARMED) onQiClearPreview?.invoke(false) }, QI_CLEAR_LINGER_MS)\n"
+      "            } else {\n"
+      "                onQiClearPreview?.invoke(false)\n"
+      "            }\n"
+      "        }\n"
       "        when {\n"
       "            fire && phase == QI_BS_PENDING -> dispatchBehavior(KeyBehavior.CLICK, false)\n"
       "            fire && phase == QI_BS_ARMED && qiCanClear() -> {\n"
@@ -1320,6 +1338,10 @@ patch(GF,
       "        private const val QI_BS_CANCELLED = 4\n"
       "        private const val QI_REPEAT_DELAY_MS = 400L\n"
       "        private const val QI_REPEAT_INTERVAL_MS = 80L\n"
+      "        private const val QI_CLEAR_DP = 20f\n"
+      "        private const val QI_CLEAR_DOMINANCE = 1.0f\n"
+      "        private const val QI_PAUSE_DP = 6f\n"
+      "        private const val QI_CLEAR_LINGER_MS = 120L\n"
       "        private val swipeTravel")
 KV = KB + "KeyView.kt"
 patch(KV,
