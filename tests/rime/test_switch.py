@@ -33,9 +33,10 @@ class Rime:
         return self.p.stdout.readline().rstrip("\n")
 
     def close(self):
-        assert self.p.stdin
+        assert self.p.stdin and self.p.stdout
         self.p.stdin.close()
         self.p.wait()
+        self.p.stdout.close()
 
 
 class SwitchTest(unittest.TestCase):
@@ -69,6 +70,33 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(self.r.cmd("schema"), FLYPY)
         self.assertEqual(self.first_candidate("nihc"), "你好")
         self.assertEqual(self.first_candidate("wode"), "我的")
+
+    def test_rare_single_characters(self):
+        with open(os.path.join(DATA, "cn_dicts", "8105.dict.yaml"), encoding="utf-8") as f:
+            chars = {line.split("\t")[0] for line in f if "\t" in line}
+        self.assertEqual({c for c in chars if len(c) == 1 and ord(c) >= 0x30000}, {"𰻝"})
+
+        for schema, cases in [
+            (FLYPY, {"pl": "ply", "du": "𬭊", "ou": "𬉼", "vz": "㑇", "bl": "𰻝"}),
+            (QUANPIN, {"piang": "皮", "du": "𬭊", "ou": "𬉼", "zhou": "㑇", "biang": "𰻝"}),
+        ]:
+            if schema == QUANPIN:
+                self.r.cmd("keys {Escape}{Control+Shift+1}")
+            self.assertEqual(self.r.cmd("schema"), schema)
+            for keys, expected in cases.items():
+                with self.subTest(schema=schema, keys=keys):
+                    self.r.cmd("keys {Escape}" + keys)
+                    if keys == "pl":
+                        self.assertEqual(self.r.cmd("preedit"), "pl")
+                    cands = self.r.cmd("allcands").split("|")
+                    self.assertIn(expected, cands)
+                    self.assertFalse([c for c in cands if len(c) == 1 and ord(c) >= 0x30000 and c not in chars])
+
+    def test_flypy_spelling_after_removing_piang(self):
+        for keys, expected in {"vsgo": "中国", "pjlu": "盘路", "pglc": "捧老",
+                               "pk": "平", "ll": "量", "pn": "票", "pg": "捧"}.items():
+            with self.subTest(keys=keys):
+                self.assertEqual(self.first_candidate(keys), expected)
 
     def test_hotkey_toggles_both_ways(self):
         self.r.cmd("keys {Control+Shift+1}")

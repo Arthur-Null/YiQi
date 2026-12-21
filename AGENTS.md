@@ -75,5 +75,6 @@
 - [docs/SPEC_UX.md](docs/SPEC_UX.md) — 桌面端（macOS 基准）与移动端（Android 基准）界面、交互与微信输入法对标规范
 - [docs/SPEC_PROTOCOL.md](docs/SPEC_PROTOCOL.md) — 剪贴板/词库同步协议、加密规范与跨端 Golden Test Vectors
 - [docs/VERIFY_PLAYBOOK.md](docs/VERIFY_PLAYBOOK.md) — Codex 实机/模拟器验收环境配置与逐端验收脚本/清单
+- [docs/PROPOSAL_VOICE_DICTATION.md](docs/PROPOSAL_VOICE_DICTATION.md) — 端侧语音识别（基于 SGLang Voxt / sherpa-onnx）规划方案（草案，暂不实现）
 - [design/tokens.json](design/tokens.json) — 全平台共享视觉 Design Tokens（颜色、圆角、字号、状态色）
 - [design/mobile-keyboard.json](design/mobile-keyboard.json) — 移动端键盘声明式布局与交互契约（Android 冻结 V1，供 iOS 1:1 对齐）

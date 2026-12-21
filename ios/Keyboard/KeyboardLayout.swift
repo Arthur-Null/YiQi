@@ -14,6 +14,8 @@ enum KeyAction: Equatable {
     case letter(String)
     case text(String)
     case shift, backspace, space, returnKey, toggleAscii, globe
+    /// 全符号页底行「中/英」：只在中文 / 英文两套符号之间互切，不改主键盘的中英状态
+    case toggleSymbolLang
     case page(KeyboardPage)
     case previousPage
     case command(String)
@@ -74,12 +76,12 @@ enum KeyboardLayout {
     // 与安卓一致：返回键用箭头图标而不是「返回」二字
     private static func back(_ w: CGFloat) -> RowItem { .key(KeySpec(action: .page(.qwerty), icon: .back, width: w, style: .accent)) }
 
-    static func rows(for page: KeyboardPage, showGlobe: Bool) -> [[RowItem]] {
+    static func rows(for page: KeyboardPage, showGlobe: Bool, symbolsAscii: Bool = false) -> [[RowItem]] {
         switch page {
         case .qwerty: return qwerty(showGlobe: showGlobe)
         case .digits: return digits
         case .number: return number
-        case .symbols: return symbols
+        case .symbols: return symbols(ascii: symbolsAscii)
         case .emoji, .clipboard, .candidates: return []
         }
     }
@@ -171,18 +173,37 @@ enum KeyboardLayout {
         ],
     ]
 
-    static let symbols: [[RowItem]] = [
-        texts(["_", "—", ";", "|", "%", "+", "-", "×", "÷", "="], width: 10),
-        texts(["【", "】", "{", "}", "《", "》", "#", "$", "&", "·"], width: 10),
-        [.key(KeySpec(action: .page(.digits), label: "123", width: 13.5, style: .fn)), .spacer(1.5)]
-            + texts(["「", "」", "<", ">", "^", "*"], width: 11.6)
-            + [.spacer(1.5), .key(backspace)],
-        [
-            back(14),
-            .key(KeySpec(action: .space, label: "空格", width: 64)),
-            returnKey(22),
-        ],
+    // F20：全符号页分中文 / 英文两套，同键位一一对应（design/mobile-keyboard.json pages.symbols / symbolsEn）。
+    // 每个键上屏的就是键帽上的字，与主键盘中英状态无关；进入时跟随主键盘中英，底行「中/英」只切本页符号集。
+    private static let symbolsZh: [[String]] = [
+        ["_", "—", ";", "|", "%", "+", "-", "×", "÷", "="],
+        ["【", "】", "{", "}", "《", "》", "#", "$", "&", "·"],
+        ["「", "」", "<", ">", "^", "*"],
     ]
+    private static let symbolsEn: [[String]] = [
+        ["_", "~", ";", "|", "%", "+", "-", "*", "/", "="],
+        ["[", "]", "{", "}", "<", ">", "#", "$", "&", "\\"],
+        ["'", "\"", "`", ":", "!", "?"],
+    ]
+
+    static func symbols(ascii: Bool) -> [[RowItem]] {
+        let t = ascii ? symbolsEn : symbolsZh
+        return [
+            texts(t[0], width: 10),
+            texts(t[1], width: 10),
+            [.key(KeySpec(action: .page(.digits), label: "123", width: 13.5, style: .fn)), .spacer(1.5)]
+                + texts(t[2], width: 11.6)
+                + [.spacer(1.5), .key(backspace)],
+            [
+                back(14),
+                .key(KeySpec(action: .toggleSymbolLang, label: "中/英", width: 14, style: .fn)),
+                .key(KeySpec(action: .space, label: "空格", width: 32)),
+                // 独立「换行」：直接插入换行符，不走回车键的发送 / 搜索动作
+                .key(KeySpec(action: .text("\n"), label: "换行", width: 18, style: .fn)),
+                returnKey(22),
+            ],
+        ]
+    }
 
     // 剪贴板 / 展开候选面板底栏：← | 空格 | 退格（表情面板有自己的分类导航底栏，见 EmojiBoard）
     static let panelFooter: [RowItem] = [

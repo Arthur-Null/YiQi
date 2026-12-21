@@ -77,7 +77,7 @@ final class KeyCell: UIView {
         switch spec.action {
         case .letter:
             mainLabel.font = .systemFont(ofSize: KeyboardTheme.letterLowerSize)
-        case .text:
+        case .text where spec.label.count <= 1:
             mainLabel.font = .systemFont(ofSize: KeyboardTheme.digitsSize)
         default:
             let latin = spec.label.unicodeScalars.allSatisfy { $0.isASCII }
@@ -117,6 +117,21 @@ final class KeyCell: UIView {
         if mainLabel.text != text { mainLabel.text = text; setNeedsLayout() }
     }
 
+    /// 分段着色的标签（符号页「中/英」：当前项实色，其余淡色）；与安卓 KeyView 的 qiSymLang 分支一致
+    func setSegments(_ parts: [(text: String, active: Bool)]) {
+        let font = mainLabel.font ?? .systemFont(ofSize: KeyboardTheme.functionCJKSize, weight: .medium)
+        let base = spec.style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
+        let str = NSMutableAttributedString()
+        for p in parts {
+            str.append(NSAttributedString(string: p.text, attributes: [
+                .font: font, .foregroundColor: p.active ? base : base.withAlphaComponent(0.4),
+            ]))
+        }
+        guard mainLabel.attributedText != str else { return }
+        mainLabel.attributedText = str
+        setNeedsLayout()
+    }
+
     private func updateBackground() {
         switch spec.style {
         case .normal: backgroundColor = pressed ? KeyboardTheme.keyHighlight : KeyboardTheme.keyBack
@@ -126,8 +141,9 @@ final class KeyCell: UIView {
     }
 
     /// 单个非字母数字字符（，。、？！… 等）需要按墨迹光学居中。
+    /// 下划线「_」除外：保留字体基线（贴近键帽下部），才能和居中的短横「-」一眼区分（同安卓 KeyView）。
     private var opticalText: String? {
-        guard icon == nil, let t = mainLabel.text, t.count == 1, let ch = t.first,
+        guard icon == nil, let t = mainLabel.text, t.count == 1, t != "_", let ch = t.first,
               !ch.isLetter, !ch.isNumber, !ch.isWhitespace else { return nil }
         return t
     }
@@ -300,6 +316,8 @@ final class KeyboardView: UIView {
     private var lastShiftTap: CFTimeInterval = 0
 
     private var asciiMode = false
+    /// 全符号页当前显示英文符号集：进入符号页时跟随 asciiMode，页内「中/英」只改它，不改 asciiMode
+    private var symbolsAscii = false
     private var schemeTitle = "小鹤双拼"
     private var returnLabel = "换行"
     private var showGlobe = false
@@ -466,6 +484,7 @@ final class KeyboardView: UIView {
         guard p != currentPage else { return }
         cancelAllTouches()
         if currentPage.isKeyGrid { previousPage = currentPage }
+        if p == .symbols { setSymbolsAscii(asciiMode) }
         currentPage = p
         for (page, g) in grids { g.isHidden = page != p }
         // 表情面板占满整个键区（主体 4 整行 + 44pt 分类底栏），其余面板共用「← 空格 退格」底栏
@@ -484,6 +503,13 @@ final class KeyboardView: UIView {
         refreshDynamic()
         setNeedsLayout()
         onPageChange?(p)
+    }
+
+    /// 切换全符号页的中文 / 英文符号集（重建该页按键；调用方先作废进行中的触摸）。
+    private func setSymbolsAscii(_ ascii: Bool) {
+        guard ascii != symbolsAscii else { return }
+        symbolsAscii = ascii
+        grids[.symbols]?.setRows(KeyboardLayout.symbols(ascii: ascii))
     }
 
     /// 回到进入面板前的按键页（表情 / 剪贴板 / 候选面板的「←」）。
@@ -552,6 +578,8 @@ final class KeyboardView: UIView {
             }
         case .toggleAscii:
             c.setText(asciiMode ? "英" : "中")
+        case .toggleSymbolLang:
+            c.setSegments([("中", !symbolsAscii), ("/", false), ("英", symbolsAscii)])
         case .returnKey:
             c.setText(returnLabel)
         case .command("paste"):
@@ -1095,6 +1123,10 @@ final class KeyboardView: UIView {
         case .space: onSpace?()
         case .returnKey: onReturn?()
         case .toggleAscii: onToggleLang?()
+        case .toggleSymbolLang:
+            cancelAllTouches()
+            setSymbolsAscii(!symbolsAscii)
+            refreshDynamic()
         case .page(let p): setPage(p)
         case .previousPage: closePanel()
         case .command("sync"): onRefreshClipboard?()

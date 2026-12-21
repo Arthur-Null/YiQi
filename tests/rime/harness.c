@@ -1,5 +1,5 @@
 // C2: 用真实的 Rime 引擎驱动输入方式，供 test_switch.py 校验小鹤双拼、全拼与切换。
-// C2: 每行一条命令：keys <按键序列> | schema | cands | commit | option <名> <0|1> | deployconfig <文件> | sync | newsession
+// C2: 每行一条命令：keys <按键序列> | schema | cands | allcands | preedit | commit | option <名> <0|1> | deployconfig <文件> | sync | newsession
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +40,20 @@ int main(int argc, char **argv) {
         printf("%s%s", i ? "|" : "", ctx.menu.candidates[i].text);
       printf("\n");
       api->free_context(&ctx);
+    } else if (strcmp(line, "preedit") == 0) {
+      RIME_STRUCT(RimeContext, ctx);
+      if (api->get_context(s, &ctx)) {
+        puts(ctx.composition.preedit ? ctx.composition.preedit : "");
+        api->free_context(&ctx);
+      } else puts("");
+    } else if (strcmp(line, "allcands") == 0) {
+      RimeCandidateListIterator it = {0};
+      if (api->candidate_list_begin(s, &it)) {
+        while (api->candidate_list_next(&it))
+          printf("%s|", it.candidate.text);
+        api->candidate_list_end(&it);
+      }
+      puts("");
     } else if (strcmp(line, "commit") == 0) {
       RIME_STRUCT(RimeCommit, c);
       if (api->get_commit(s, &c)) { printf("%s\n", c.text); api->free_commit(&c); }

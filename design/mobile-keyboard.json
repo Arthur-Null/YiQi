@@ -82,7 +82,7 @@
     "backspaceRepeatIntervalMs": 80,
     "backspaceSwipeClear": {
       "enabled": true,
-      "pages": ["qwerty", "digits", "number", "symbols"],
+      "pages": ["qwerty", "digits", "number", "symbols", "symbolsEn"],
       "minTravelPt": 20,
       "verticalDominanceRatio": 1.0,
       "pauseRepeatTravelPt": 6,
@@ -148,6 +148,29 @@
       "search": "搜索",
       "send": "发送",
       "default": "换行"
+    },
+    "pageSwitchKeepsLanguage": {
+      "note": "人工切页（123 / 九宫格数字 / 符号 / 返回 / 符号页中英互切）继承当前中英状态，不按目标页重置；只有进入密码 / 邮箱 / 数字输入框时的自动切页才初始化语言",
+      "manualTriggers": ["page:digits", "page:number", "page:symbols", "page:qwerty", "toggle_symbol_lang"]
+    },
+    "symbolLanguage": {
+      "note": "全符号页分中文（symbols）/ 英文（symbolsEn）两套，同键位一一对应；进入时跟随主键盘中英，底行「中/英」只切本页符号集，不改主键盘中英，返回后主键盘保持进入前状态",
+      "initialFollowsMainAsciiMode": true,
+      "toggleChangesMainAsciiMode": false,
+      "toggleLabel": "中/英",
+      "toggleActiveOpacity": 1.0,
+      "toggleInactiveOpacity": 0.4,
+      "keysCommitLabelVerbatim": true
+    },
+    "newlineKey": {
+      "note": "全符号页底行独立「换行」键：始终显示「换行」，直接插入换行符 U+000A（Android commitText，组合中先上屏候选；iOS insertText），不触发回车键的发送 / 搜索等编辑器动作",
+      "label": "换行",
+      "text": "\n",
+      "pages": ["symbols", "symbolsEn"]
+    },
+    "underscoreBaseline": {
+      "note": "单字标点按墨迹光学居中，但下划线「_」例外：保留字体基线贴近键帽下部，与居中的短横「-」一眼区分",
+      "opticalCenterExcludes": ["_"]
     }
   },
   "pages": {
@@ -267,6 +290,7 @@
       ]
     },
     "symbols": {
+      "note": "中文符号页：每键上屏键帽上的字（不经 Rime 标点映射）",
       "rows": [
         [
           { "text": "_", "width": 10 }, { "text": "—", "width": 10 }, { "text": ";", "width": 10 },
@@ -290,7 +314,41 @@
         ],
         [
           { "action": "page:qwerty", "label": "返回", "style": "accent", "width": 14 },
-          { "action": "space", "label": "空格", "width": 64 },
+          { "action": "toggle_symbol_lang", "label": "中/英", "active": "中", "style": "fn", "width": 14 },
+          { "action": "space", "label": "空格", "width": 32 },
+          { "action": "newline", "label": "换行", "text": "\n", "style": "fn", "width": 18 },
+          { "action": "return", "style": "fn", "width": 22 }
+        ]
+      ]
+    },
+    "symbolsEn": {
+      "note": "英文符号页：与中文符号页同键位一一对应（— ↔ ~、× ↔ *、÷ ↔ /、【】 ↔ []、《》 ↔ <>、· ↔ \\、「」 ↔ ' \"），第三行为 ` : ! ?",
+      "rows": [
+        [
+          { "text": "_", "width": 10 }, { "text": "~", "width": 10 }, { "text": ";", "width": 10 },
+          { "text": "|", "width": 10 }, { "text": "%", "width": 10 }, { "text": "+", "width": 10 },
+          { "text": "-", "width": 10 }, { "text": "*", "width": 10 }, { "text": "/", "width": 10 },
+          { "text": "=", "width": 10 }
+        ],
+        [
+          { "text": "[", "width": 10 }, { "text": "]", "width": 10 }, { "text": "{", "width": 10 },
+          { "text": "}", "width": 10 }, { "text": "<", "width": 10 }, { "text": ">", "width": 10 },
+          { "text": "#", "width": 10 }, { "text": "$", "width": 10 }, { "text": "&", "width": 10 },
+          { "text": "\\", "width": 10 }
+        ],
+        [
+          { "action": "page:digits", "label": "123", "style": "fn", "width": 13.5 },
+          { "spacer": 1.5 },
+          { "text": "'", "width": 11.6 }, { "text": "\"", "width": 11.6 }, { "text": "`", "width": 11.6 },
+          { "text": ":", "width": 11.6 }, { "text": "!", "width": 11.6 }, { "text": "?", "width": 11.6 },
+          { "spacer": 1.5 },
+          { "action": "backspace", "style": "fn", "width": 13.5 }
+        ],
+        [
+          { "action": "page:qwerty", "label": "返回", "style": "accent", "width": 14 },
+          { "action": "toggle_symbol_lang", "label": "中/英", "active": "英", "style": "fn", "width": 14 },
+          { "action": "space", "label": "空格", "width": 32 },
+          { "action": "newline", "label": "换行", "text": "\n", "style": "fn", "width": 18 },
           { "action": "return", "style": "fn", "width": 22 }
         ]
       ]

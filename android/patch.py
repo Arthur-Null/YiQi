@@ -246,6 +246,7 @@ patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "        )\n"
       "        bg.draw(canvas)\n")
 # C6: 修复按键字符不居中：无上方长按提示的按键不做垂直下移，全角标点与符号按字形墨迹边界精确居中
+# F20：下划线「_」不做墨迹居中，走字体基线，与居中的短横「-」高度区分（同 iOS KeyCell.opticalText）
 patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "        if (label.isIconFont) {\n"
       "            drawIcon(canvas, label, textSize.toInt(), textColor, key.keyTextOffsetX, key.keyTextOffsetY)\n"
@@ -275,7 +276,27 @@ patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "            }\n\n"
       "            val centerX = (width - paddingLeft - paddingRight) / 2f + paddingLeft\n"
       "            val centerY = (height - paddingTop - paddingBottom) / 2f + paddingTop\n"
-      "            if (label.length == 1 && !label[0].isLetterOrDigit()) {\n"
+      "            // F20：符号页「中/英」当前符号语言实色、另一半淡色（Qi_sym_en 在中文符号页，Qi_sym_zh 在英文符号页）\n"
+      "            val qiSymLang = if (label == \"中/英\") {\n"
+      "                when (key.click?.select) { \"symbols_en\" -> 0; \"symbols\" -> 2; else -> -1 }\n"
+      "            } else {\n"
+      "                -1\n"
+      "            }\n"
+      "            if (qiSymLang >= 0) {\n"
+      "                val parts = arrayOf(\"中\", \"/\", \"英\")\n"
+      "                val fm = textPaint.fontMetrics\n"
+      "                val baseY = centerY - (fm.ascent + fm.descent) / 2f + sp(offsetY)\n"
+      "                textPaint.textAlign = Paint.Align.LEFT\n"
+      "                var x = centerX - parts.sumOf { textPaint.measureText(it).toDouble() }.toFloat() / 2f + sp(key.keyTextOffsetX)\n"
+      "                parts.forEachIndexed { i, part ->\n"
+      "                    textPaint.color = if (i == qiSymLang) textColor else (textColor and 0x00FFFFFF) or 0x66000000\n"
+      "                    canvas.drawText(part, x, baseY, textPaint)\n"
+      "                    x += textPaint.measureText(part)\n"
+      "                }\n"
+      "                textPaint.color = textColor\n"
+      "                textPaint.textAlign = Paint.Align.CENTER\n"
+      "            } else if (label.length == 1 && !label[0].isLetterOrDigit() && label != \"_\") {\n"
+      "                // 下划线保留字体基线（贴近键帽下部），不做墨迹居中，才能和居中的「-」一眼区分\n"
       "                val ink = Rect()\n"
       "                textPaint.textAlign = Paint.Align.LEFT\n"
       "                textPaint.getTextBounds(label, 0, label.length, ink)\n"
@@ -498,7 +519,10 @@ def section(name, until):
 keys = section("preset_keys", "preset_keyboards").replace("preset_keys:\n", """preset_keys:
   Qi_scheme: {toggle: qi_flypy, send: SWITCH_CHARSET, states: [ 全拼, 小鹤 ]}
   Qi_lang: {toggle: ascii_mode, send: SWITCH_CHARSET, states: [ 中, 英 ]}
-  Qi_symbols: {label: 符号, send: Eisu_toggle, select: symbols}
+  Qi_symbols: {label: 符号, send: Eisu_toggle, select: .qi_symbols}
+  Qi_sym_en: {label: 中/英, send: Eisu_toggle, select: symbols_en}
+  Qi_sym_zh: {label: 中/英, send: Eisu_toggle, select: symbols}
+  Qi_newline: {label: 换行, commit: "\\n"}
   Qi_digits: {label: '123', send: Eisu_toggle, select: digits}
   Qi_number: {label: 'ic@qi_pad', send: Eisu_toggle, select: number}
   Qi_back: {label: 'ic@qi_back', send: Eisu_toggle, select: .default}
@@ -1516,6 +1540,58 @@ patch(NT, "            .let { notificationManager.notify(EXTERNAL_SYNC_FALLBACK_
 patch("app/src/main/java/com/osfans/trime/daemon/RimeDaemon.kt",
       "        builder.build().let { notificationManager.notify(id, it) }\n",
       "        builder.build().let { Timber.i(\"YiQi: 静默守护进程通知 #%d：%s\", id, it.extras.getCharSequence(NotificationCompat.EXTRA_TEXT)) }\n")
+
+# F20：人工切页（123 / 九宫格数字 / 符号 / 返回 / 符号页中英互切，都走 Eisu_toggle）继承当前 Rime 中 / 英，
+# 不再用目标页 YAML 里写死的 ascii_mode 覆写：英文态点 123 → 返回不会被切回中文，中文态进九宫格也不会被切成英文。
+# 自动切页（onStartInput 的密码 / 邮箱 / 数字框、方案切换回主键盘）仍按原逻辑初始化语言。
+# 「符号」键（select: .qi_symbols）按主键盘当前中 / 英进入中文符号页 symbols 或英文符号页 symbols_en；
+# 两套符号页底行「中/英」只在两页之间互切，同样不改 ascii_mode，返回主键盘时中 / 英保持进入前的状态。
+patch(KB + "CommonKeyboardActionListener.kt",
+      "                        KeyEvent.KEYCODE_EISU -> keyboardWindow.switchKeyboard(action.select)\n",
+      "                        KeyEvent.KEYCODE_EISU -> keyboardWindow.switchKeyboard(\n"
+      "                            if (action.select == \".qi_symbols\") {\n"
+      "                                if (rime.run { statusCached }.isAsciiMode) \"symbols_en\" else \"symbols\"\n"
+      "                            } else {\n"
+      "                                action.select\n"
+      "                            },\n"
+      "                            qiInheritAscii = true,\n"
+      "                        )\n")
+patch(KB + "KeyboardWindow.kt",
+      "    private fun attachKeyboard(target: String) {\n",
+      "    private fun attachKeyboard(target: String, qiInheritAscii: Boolean = false) {\n")
+patch(KB + "KeyboardWindow.kt",
+      "            if (currentMode != targetMode) {\n"
+      "                service.postRimeJob {\n"
+      "                    commitComposition()\n",
+      "            if (!qiInheritAscii && currentMode != targetMode) {\n"
+      "                service.postRimeJob {\n"
+      "                    commitComposition()\n")
+patch(KB + "KeyboardWindow.kt",
+      "    fun switchKeyboard(to: String) {\n",
+      "    fun switchKeyboard(to: String, qiInheritAscii: Boolean = false) {\n")
+patch(KB + "KeyboardWindow.kt",
+      "            detachCurrentView()\n"
+      "            attachKeyboard(target)\n"
+      "        }\n"
+      "        Timber.d(\"Switched to keyboard: $target\")\n",
+      "            detachCurrentView()\n"
+      "            attachKeyboard(target, qiInheritAscii)\n"
+      "        }\n"
+      "        Timber.d(\"Switched to keyboard: $target\")\n")
+
+# F20-fix（QA key-matrix）：主题里 ascii 写成显式 {commit, label} 的键（底行逗号、123 页 ？！），
+# 中文态仍显示键级 label（逗号「，」、123 页「?」「!」，同 design/mobile-keyboard.json 与 iOS）；
+# 英文态由 ascii 动作直接上屏半角字符，键帽取其 label，单次 Shift / 锁定大写也不会被映射成「<」。
+patch(KB + "Key.kt",
+      "            keyAction == click &&\n"
+      "            !keyActions.containsKey(KeyBehavior.ASCII) &&\n",
+      "            keyAction == click &&\n"
+      "            (!keyActions.containsKey(KeyBehavior.ASCII) || keyActions[KeyBehavior.ASCII]?.commit?.isNotEmpty() == true) &&\n")
+# 英文态空格键显示「英文」，中文态显示当前方案名（同 iOS KeyboardView.refresh 的 .space 分支）
+patch(KB + "KeyAction.kt",
+      "    private fun getSpaceKeySchemaName(): String = rime.run {\n",
+      "    private fun getSpaceKeySchemaName(): String = rime.run {\n"
+      "        if (statusCached.isAsciiMode) return@run \"英文\"\n")
 
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
