@@ -42,10 +42,21 @@ foreach ($pair in @("default:default", "rime_frost.schema:rime_frost", "rime_fro
     Add-Content -Path $target -Value "`n__patch:`n  - qi_patch:/$($parts[1])`n  - $($parts[1]).custom:/patch?`n" -Encoding UTF8
 }
 
+python "$Root\scripts\prepare_rime_data.py" $RimeOut
+if ($LASTEXITCODE -ne 0) { throw "Prepare Rime dictionaries failed" }
+
 # C1, C6: 只消费通过校验的定制输入法，不回退官方程序。
 python "$Root\windows\inputmethod\stage.py" $Runtime $Stage
 if ($LASTEXITCODE -ne 0) { throw "Custom YiQi runtime validation failed" }
 Copy-Item -Recurse -Force "$RimeOut\*" "$Stage\data\"
+
+# The installer recursively includes data/, but enumerates top-level executables.
+Copy-Item -LiteralPath "$Runtime\YiQiGlyphProbe.exe" -Destination "$Stage\data\YiQiGlyphProbe.exe"
+
+$Manifest = Get-Content -Raw "$Stage\yiqi-runtime.json" | ConvertFrom-Json
+if ((Get-FileHash "$Stage\data\YiQiGlyphProbe.exe" -Algorithm SHA256).Hash -ne $Manifest.files.'YiQiGlyphProbe.exe') {
+    throw "Glyph probe runtime hash mismatch"
+}
 
 # 3. 编译 Go 版一炁设置与剪贴板同步伴侣（YiQi.exe）
 $Syso = "$Root\windows\app\rsrc_windows_amd64.syso"

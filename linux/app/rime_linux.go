@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,4 +129,38 @@ func openIMSettings(framework string) {
 			return
 		}
 	}
+}
+
+const packagedRimeDir = "/usr/share/yiqi/rime-data"
+
+// Run as the desktop user, including on first login after a graphical .deb
+// installation where postinst had no SUDO_USER. Publish the version last.
+func installPackagedRime(dirs []string) error {
+	const marker = "qi_data_version.txt"
+	version, err := os.ReadFile(filepath.Join(packagedRimeDir, marker))
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, dir := range dirs {
+		target := filepath.Join(dir, marker)
+		if current, err := os.ReadFile(target); err == nil && bytes.Equal(current, version) {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		cmd := exec.Command("rsync", "-ac", "--exclude="+marker, "--exclude=*.userdb*", "--exclude=*.custom.yaml",
+			"--exclude=installation.yaml", "--exclude=user.yaml", "--exclude=qi_schema.txt",
+			"--exclude=qi_hotkey.txt", "--exclude=qi_local", packagedRimeDir+"/", dir+"/")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			failures = append(failures, fmt.Errorf("install Rime data in %s: %w %s", dir, err, out))
+			continue
+		}
+		if err := os.WriteFile(target, version, 0644); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }

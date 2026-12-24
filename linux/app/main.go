@@ -112,7 +112,14 @@ func newDaemon() *Daemon {
 	store := client.NewStore(configDir())
 	dirs, fw := detectRimeDirs()
 	rime := client.NewRimeState(dirs...)
-	rime.EnsureUserCopies(filepath.Join(dataDir(), "rime-data"))
+	shared := filepath.Join(dataDir(), "rime-data")
+	if exe, _ := os.Executable(); exe == "/usr/bin/yiqi" {
+		shared = packagedRimeDir
+		if err := installPackagedRime(dirs); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	rime.EnsureUserCopies(shared)
 	clip := LinuxClipboard{}
 	d := &Daemon{store: store, rime: rime, framework: fw, clip: clip}
 	syncer := client.NewSyncer(store.DeviceID(), syncClipboard{d})
@@ -657,6 +664,13 @@ func main() {
 	status := false
 	for _, a := range os.Args[1:] {
 		switch a {
+		case "--install-rime":
+			dirs, _ := detectRimeDirs()
+			if err := installPackagedRime(dirs); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "--background":
 			bg = true
 		case "--settings":
@@ -711,6 +725,7 @@ func main() {
 	}
 
 	d := newDaemon()
+	go probeGlyphs(d.ctx, d.rime.Dirs)
 	go d.syncer.Start(d.ctx)
 	d.syncer.Configure(d.pairCode)
 	go d.pollClipboard()

@@ -124,23 +124,21 @@ if [ ! -d "$IOS/Frameworks/librime-static.xcframework" ]; then
   echo "缺少 ios/Frameworks/librime-static.xcframework，请先运行一次 ./ios/build.sh --package-only" >&2
   exit 1
 fi
-if [ ! -d "$IOS/Resources/SharedSupport/build" ]; then
-  echo "==> 同步词库资源..."
-  "$ROOT/scripts/rime_data.sh" >/dev/null
-  rm -rf "$IOS/Resources/SharedSupport"
-  mkdir -p "$IOS/Resources/SharedSupport"
-  rsync -a --exclude 'squirrel.yaml' --exclude 'weasel.yaml' --exclude 'LICENSE' \
-    "$ROOT/build/rime-data/" "$IOS/Resources/SharedSupport/"
-  if [ -d /opt/homebrew/opt/librime ]; then
-    PRE="$B/prebuild"
-    rm -rf "$PRE" && mkdir -p "$PRE"
-    clang -O1 -I/opt/homebrew/opt/librime/include -L/opt/homebrew/opt/librime/lib -lrime \
-      "$ROOT/tests/rime/harness.c" -o "$ROOT/build/rime_harness"
-    echo | "$ROOT/build/rime_harness" "$ROOT/build/rime-data" "$PRE" "$PRE/build" deploy >/dev/null 2>&1 || true
-    if [ -d "$PRE/build" ]; then
-      mkdir -p "$IOS/Resources/SharedSupport/build"
-      cp "$PRE"/build/* "$IOS/Resources/SharedSupport/build/" 2>/dev/null || true
-    fi
+echo "==> 同步词库资源..."
+"$ROOT/scripts/rime_data.sh" >/dev/null
+rm -rf "$IOS/Resources/SharedSupport"
+mkdir -p "$IOS/Resources/SharedSupport"
+rsync -a --exclude 'squirrel.yaml' --exclude 'weasel.yaml' --exclude 'LICENSE' \
+  "$ROOT/build/rime-data/" "$IOS/Resources/SharedSupport/"
+if [ -d /opt/homebrew/opt/librime ]; then
+  PRE="$B/prebuild"
+  rm -rf "$PRE" && mkdir -p "$PRE"
+  clang -O1 -I/opt/homebrew/opt/librime/include -L/opt/homebrew/opt/librime/lib -lrime \
+    "$ROOT/tests/rime/harness.c" -o "$ROOT/build/rime_harness"
+  echo | "$ROOT/build/rime_harness" "$ROOT/build/rime-data" "$PRE" "$PRE/build" deploy >/dev/null 2>&1 || true
+  if [ -d "$PRE/build" ]; then
+    mkdir -p "$IOS/Resources/SharedSupport/build"
+    cp "$PRE"/build/* "$IOS/Resources/SharedSupport/build/" 2>/dev/null || true
   fi
 fi
 

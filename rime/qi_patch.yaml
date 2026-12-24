@@ -7,14 +7,12 @@ default:
     - schema: rime_frost
 rime_frost_double_pinyin_flypy:
   schema/name: 小鹤双拼
-  # piang 仅对应 𱲁，避免 pl 被当作单音节并预编辑成 puang。
-  "speller/algebra/@before 0": erase/^piang$/
-  "engine/filters/@before last": lua_filter@*qi_rare_filter
+  "engine/filters/@before last": lua_filter@*qi_glyph_filter
   "engine/processors/@before 0": lua_processor@*qi_switch
   "switches/@next": { name: qi_flypy, reset: 1, states: [ 全拼, 小鹤双拼 ] }
 rime_frost:
   schema/name: 全拼
-  "engine/filters/@before last": lua_filter@*qi_rare_filter
+  "engine/filters/@before last": lua_filter@*qi_glyph_filter
   "engine/processors/@before 0": lua_processor@*qi_switch
   "switches/@next": { name: qi_flypy, reset: 0, states: [ 全拼, 小鹤双拼 ] }
 squirrel:

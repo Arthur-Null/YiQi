@@ -1,5 +1,5 @@
 // C2: 用真实的 Rime 引擎驱动输入方式，供 test_switch.py 校验小鹤双拼、全拼与切换。
-// C2: 每行一条命令：keys <按键序列> | schema | cands | allcands | preedit | commit | option <名> <0|1> | deployconfig <文件> | sync | newsession
+// C2: 每行一条命令：keys <按键序列> | schema | cands | allcands | select <index> | preedit | commit | option <名> <0|1> | deployconfig <文件> | sync | newsession
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +54,10 @@ int main(int argc, char **argv) {
         api->candidate_list_end(&it);
       }
       puts("");
+    } else if (strncmp(line, "select ", 7) == 0) {
+      size_t index;
+      puts(sscanf(line + 7, "%zu", &index) == 1 &&
+           api->select_candidate_on_current_page(s, index) ? "ok" : "fail");
     } else if (strcmp(line, "commit") == 0) {
       RIME_STRUCT(RimeCommit, c);
       if (api->get_commit(s, &c)) { printf("%s\n", c.text); api->free_commit(&c); }

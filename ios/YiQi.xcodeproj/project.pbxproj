@@ -23,7 +23,9 @@
 		6055ED3EAE6245CFBB93FFE9 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B69EC0EABAF5CCC9B45F1497 /* ContentView.swift */; };
 		61CA23BAD49D72C97D7E80C7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0894CC185990A9FDCCFA2B /* Assets.xcassets */; };
 		740BB60AD00DA7EA8AC32F8D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F6D2A1316D7992597208462B /* PrivacyInfo.xcprivacy */; };
+		7D2C7B5537DCD029066B4511 /* GlyphProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A17868AD7CE3950589C9172 /* GlyphProbe.swift */; };
 		81E55FB4DF4EBF9DDF42CC35 /* YiQiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 33BA81110F332B38E230B9B2 /* YiQiCore */; };
+		894AB804E5F822538686D2B7 /* GlyphProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A17868AD7CE3950589C9172 /* GlyphProbe.swift */; };
 		8B748EFBB33653C40C9032D4 /* KeyPopupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0C51FC60CCC47DA72CB0B68 /* KeyPopupView.swift */; };
 		8C78612DDACB2D2231D2B4DD /* QiRimeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03EAC7FC3CDE66DCA5694687 /* QiRimeEngine.swift */; };
 		8E89F4DB607C96A4A5986075 /* QiSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76BCC5905835DB9E431DE34 /* QiSync.swift */; };
@@ -42,6 +44,7 @@
 		E571FD0352796D3BDA0E2906 /* QiUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = E62B56F582D12E43C5446F48 /* QiUpdater.swift */; };
 		EDD89D50FFF91C8EB1564533 /* EmojiData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A807AB018AA0B8C38D72FDD /* EmojiData.swift */; };
 		F13D8BF02617D10ED4E680C4 /* QiDict.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4293732C726EB18EA41140DE /* QiDict.swift */; };
+		F29F7F411B8F32468D745C1C /* GlyphProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A17868AD7CE3950589C9172 /* GlyphProbe.swift */; };
 		F754837A31F66234D00960DB /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A62C5A67767D4546A12C21 /* KeyboardTheme.swift */; };
 		F8262FB0A01E6A0AB7ED36F4 /* QiStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5945072BDE0E27C8C607B265 /* QiStore.swift */; };
 		FE269B094C61E66CBABC45D3 /* YiQiKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0715B54493E47095D91784F8 /* YiQiKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -84,6 +87,7 @@
 		1C58CB83B13F0B111D0CD977 /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
 		284B34A5A2762D898A6D1187 /* librime-static.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "librime-static.xcframework"; path = "Frameworks/librime-static.xcframework"; sourceTree = "<group>"; };
 		3371F9F2B7DFC754B53DCC7A /* YiQiTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YiQiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A17868AD7CE3950589C9172 /* GlyphProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlyphProbe.swift; sourceTree = "<group>"; };
 		3A807AB018AA0B8C38D72FDD /* EmojiData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiData.swift; sourceTree = "<group>"; };
 		4293732C726EB18EA41140DE /* QiDict.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QiDict.swift; sourceTree = "<group>"; };
 		4CD33924432A13E317E6F9DA /* ProtocolTests.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = ProtocolTests.yml; sourceTree = "<group>"; };
@@ -196,6 +200,7 @@
 		3B5320975EA391D887A79286 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				3A17868AD7CE3950589C9172 /* GlyphProbe.swift */,
 				4293732C726EB18EA41140DE /* QiDict.swift */,
 				7B7E40498235BBA813DB7765 /* QiRimeBridge.h */,
 				03EAC7FC3CDE66DCA5694687 /* QiRimeEngine.swift */,
@@ -395,6 +400,7 @@
 				B70A75AC74D595DF2C50727F /* AirDropModel.swift in Sources */,
 				38C9125C7DD1A8A9EAB93254 /* AirDropView.swift in Sources */,
 				6055ED3EAE6245CFBB93FFE9 /* ContentView.swift in Sources */,
+				F29F7F411B8F32468D745C1C /* GlyphProbe.swift in Sources */,
 				C208FE8CB17B4557763E415E /* QiDict.swift in Sources */,
 				05E897BFB0872A86538E22B3 /* QiStore.swift in Sources */,
 				3E1B4F09A3FE7FB96C46BD57 /* QiSync.swift in Sources */,
@@ -409,6 +415,7 @@
 			files = (
 				037498D1A9473DF091FB7F37 /* EmojiBoard.swift in Sources */,
 				EDD89D50FFF91C8EB1564533 /* EmojiData.swift in Sources */,
+				7D2C7B5537DCD029066B4511 /* GlyphProbe.swift in Sources */,
 				1DE67F244E7B2D0B6638C802 /* KeyIcons.swift in Sources */,
 				8B748EFBB33653C40C9032D4 /* KeyPopupView.swift in Sources */,
 				A28F5786CD6CE5B70A99E9BD /* KeyboardClear.swift in Sources */,
@@ -429,6 +436,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				894AB804E5F822538686D2B7 /* GlyphProbe.swift in Sources */,
 				A6140E3581F30A6433FF5A04 /* GoldenVectorsTests.swift in Sources */,
 				2269F83D054E1D2EBD9440AC /* QiDict.swift in Sources */,
 				F8262FB0A01E6A0AB7ED36F4 /* QiStore.swift in Sources */,

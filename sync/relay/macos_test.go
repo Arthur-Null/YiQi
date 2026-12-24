@@ -45,7 +45,7 @@ func TestMacClientInterop(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "peer")
 	args := append(macCoreLinkArgs(t, root), "-O", "-o", bin,
 		filepath.Join(root, "macos/Sources/Sync.swift"), filepath.Join(root, "macos/Sources/DictSync.swift"),
-		filepath.Join(root, "macos/Sources/Rime.swift"), filepath.Join(root, "macos/Sources/InputSourceRecovery.swift"),
+		filepath.Join(root, "macos/Sources/Rime.swift"), filepath.Join(root, "macos/Sources/InputSourceRecovery.swift"), filepath.Join(root, "macos/Sources/GlyphProbe.swift"),
 		filepath.Join(root, "tests/macos/main.swift"))
 	build := exec.Command("swiftc", args...)
 	build.Stderr = os.Stderr
@@ -151,7 +151,7 @@ func TestMacCleansLegacyCopies(t *testing.T) {
 	os.WriteFile(main, b, 0o644)
 	bin := filepath.Join(dir, "t")
 	args := append(macCoreLinkArgs(t, root), "-O", "-o", bin, filepath.Join(root, "macos/Sources/Rime.swift"),
-		filepath.Join(root, "macos/Sources/InputSourceRecovery.swift"),
+		filepath.Join(root, "macos/Sources/InputSourceRecovery.swift"), filepath.Join(root, "macos/Sources/GlyphProbe.swift"),
 		filepath.Join(root, "macos/Sources/Sync.swift"), filepath.Join(root, "macos/Sources/DictSync.swift"), main)
 	build := exec.Command("swiftc", args...)
 	build.Stderr = os.Stderr

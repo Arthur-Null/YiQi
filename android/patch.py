@@ -1593,6 +1593,13 @@ patch(KB + "KeyAction.kt",
       "    private fun getSpaceKeySchemaName(): String = rime.run {\n"
       "        if (statusCached.isAsciiMode) return@run \"英文\"\n")
 
+# F21：Rime 就绪、主题载入后，用候选栏同款 Typeface 在后台探测本机缺字形，
+# 写出 qi_local/qi_missing_glyphs.{txt,ver} 供 qi_glyph_filter.lua 过滤方框候选。
+patch(IMS,
+      "                ContextCompat.getMainExecutor(this@TrimeInputMethodService).execute { qiAttachDeferredInputView() }\n",
+      "                ContextCompat.getMainExecutor(this@TrimeInputMethodService).execute { qiAttachDeferredInputView() }\n"
+      "                com.osfans.trime.qi.QiGlyphProbe.start(ThemeManager.activeTheme.fonts.candidate)\n")
+
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {
     "app/src/main/res/values-zh-rCN/strings.xml": [

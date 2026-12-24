@@ -169,6 +169,7 @@ struct YiQiApp: App {
             ContentView(model: model)
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { model.onBecomeActive() }
+                    if phase == .active { GlyphProbe.startForCurrentProcess() }
                 }
                 // 键盘左上角齿轮通过 yiqi://settings 唤起本页
                 .onOpenURL { _ in model.onBecomeActive() }

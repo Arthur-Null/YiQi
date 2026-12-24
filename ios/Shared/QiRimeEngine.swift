@@ -104,6 +104,8 @@ final class QiRimeEngine {
         started = true
         ensureSession()
         syncSchemaFromStore()
+        // F21：引擎就绪后在后台低优先级探测本机缺字形；键盘扩展里只扫约 421 字的主清单
+        GlyphProbe.startForCurrentProcess()
     }
 
     // C9: 请 Rime 做一次「同步用户资料」：导出本机词库快照，并合并 sync/ 下其他设备的快照。

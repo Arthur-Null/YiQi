@@ -50,6 +50,8 @@ enum Rime {
             FileManager.default.createFile(atPath: marker.path, contents: nil)
         }
         checkDeployment()
+        // F21：伴侣启动时在后台探测本机缺字形，供候选过滤（缓存命中则直接跳过）
+        GlyphProbe.start()
     }
 
     // 部署标记绑定输入法本体里的数据指纹（YiQiDataFingerprint），而不是伴侣自己的版本号：
@@ -193,6 +195,8 @@ enum Rime {
         } catch { return }
         p.arguments = ["--reload", generation]
         try? p.run()
+        // F21：输入法数据（探测清单）可能随部署更换，重新核对缺字缓存
+        GlyphProbe.start()
     }
 
     static var squirrelInstalled: Bool { FileManager.default.isExecutableFile(atPath: squirrel) }

@@ -94,6 +94,10 @@ try {
     # C1: This fixed SDK engine is byte-identical to 0.17.4's AMD64 Lua engine.
     # No official IME installer is extracted or consumed by either packaging path.
     New-Item -ItemType Directory -Force $Output | Out-Null
+    cl.exe /nologo /EHsc /O2 /MT /std:c++17 "$PSScriptRoot\glyph_probe.cpp" "/Fe:$Output\YiQiGlyphProbe.exe" dwrite.lib
+    Check-Native 'Compile DirectWrite glyph probe'
+    python "$PSScriptRoot\runtime.py" check-pe "$Output\YiQiGlyphProbe.exe" 0x8664
+    Check-Native 'Validate AMD64 glyph probe'
     $Files = @{
         'WeaselServer.exe'='YiQiServer.exe'; 'WeaselDeployer.exe'='YiQiDeployer.exe';
         'WeaselSetup.exe'='YiQiSetup.exe'; 'weasel.dll'='yiqi.dll';
@@ -109,6 +113,11 @@ try {
     # C6: Consumers verify this manifest plus every runtime file, including the patched TSF.
     python "$PSScriptRoot\runtime.py" manifest $Output
     Check-Native 'Validate runtime PE architectures and write manifest'
+    $ManifestPath = "$Output\yiqi-runtime.json"
+    $Manifest = Get-Content -Raw $ManifestPath | ConvertFrom-Json
+    $ProbeHash = (Get-FileHash "$Output\YiQiGlyphProbe.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+    $Manifest.files | Add-Member -NotePropertyName 'YiQiGlyphProbe.exe' -NotePropertyValue $ProbeHash
+    $Manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 $ManifestPath
 } finally {
     $env:_CL_ = $PreviousClOptions
     Pop-Location

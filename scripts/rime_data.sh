@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RIME_FROST_COMMIT=caa8ac9d013307670f81b71b42b53b0296d3af05
 SRC="$ROOT/build/src/rime-frost"
-OUT="$ROOT/build/rime-data"
+OUT="${QI_RIME_TEST_ROOT:-$ROOT/build}/rime-data"
 
 if [ ! -d "$SRC/.git" ]; then
   git clone -q https://github.com/gaboolic/rime-frost.git "$SRC"
@@ -28,6 +28,7 @@ rsync -a "$ROOT/rime/" "$OUT/"
 for f in default:default rime_frost.schema:rime_frost rime_frost_double_pinyin_flypy.schema:rime_frost_double_pinyin_flypy squirrel:squirrel weasel:weasel; do
   printf '\n__patch:\n  - qi_patch:/%s\n  - %s.custom:/patch?\n' "${f#*:}" "${f#*:}" >> "$OUT/${f%%:*}.yaml"
 done
+python3 "$ROOT/scripts/prepare_rime_data.py" "$OUT"
 SHA_CMD="$(command -v shasum || command -v sha1sum)"
 (cd "$OUT" && find . -type f ! -name qi_data_version.txt | LC_ALL=C sort | xargs "$SHA_CMD" | "$SHA_CMD" | cut -c1-16) > "$OUT/qi_data_version.txt"
 echo "$OUT"

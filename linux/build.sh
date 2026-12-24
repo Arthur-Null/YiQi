@@ -106,7 +106,7 @@ Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, fcitx5-rime | ibus-rime
+Depends: rsync, fontconfig, libgtk-3-0, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, fcitx5-rime | ibus-rime
 Recommends: librime-plugin-lua, wl-clipboard | xclip
 Maintainer: YiQi <yiqi@example.com>
 Description: 一炁输入法（小鹤双拼 / 全拼 + 跨设备剪贴板同步）
@@ -115,10 +115,7 @@ CTL
 #!/bin/sh
 set -e
 if [ -n "${SUDO_USER:-}" ]; then
-  UHOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-  if [ -n "$UHOME" ]; then
-    su - "$SUDO_USER" -c "mkdir -p '$UHOME/.local/share/fcitx5/rime' && cp -rn /usr/share/yiqi/rime-data/* '$UHOME/.local/share/fcitx5/rime/'" || true
-  fi
+  su - "$SUDO_USER" -c '/usr/bin/yiqi --install-rime'
 fi
 gtk-update-icon-cache -q -f /usr/share/icons/hicolor 2>/dev/null || true
 POST

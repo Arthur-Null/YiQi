@@ -170,6 +170,7 @@ func (a *App) run(showWindow bool) {
 	procSetTimer.Call(a.hwnd, timerPoll, 1000, 0)
 	procSetTimer.Call(a.hwnd, timerUpdateAuto, 6*3600*1000, 0)
 
+	go probeGlyphs(a.ctx)
 	go a.syncer.Start(a.ctx)
 	a.syncer.Configure(a.pairCode)
 	a.checkUpdate(false)
