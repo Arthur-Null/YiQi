@@ -51,11 +51,14 @@ struct KeySpec {
 enum RowItem {
     case key(KeySpec)
     case spacer(CGFloat)
+    /// F23：纵向等分的一列独立按键（九宫格左栏 @ % - +），从所在行起跨 rowSpan 行；被跨的后续行在同位置放等宽 spacer
+    case stack([KeySpec], rowSpan: Int, width: CGFloat)
 
     var width: CGFloat {
         switch self {
         case .key(let k): return k.width
         case .spacer(let w): return w
+        case .stack(_, _, let w): return w
         }
     }
 }
@@ -95,7 +98,8 @@ enum KeyboardLayout {
             bottom.append(.key(KeySpec(action: .page(.digits), label: "123", width: 19, style: .fn)))
         }
         bottom += [
-            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", hint: "。", asciiHint: ".", asciiText: ",",
+            // F23：英文态（含单次 Shift / 大写锁定）键帽「.」、副标「,」，单击上屏 .、上滑上屏 ,（同微信英文）
+            .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ".", hint: "。", asciiHint: ",", asciiText: ".",
                          popupID: "comma", width: 10)),
             .key(KeySpec(action: .space, width: 38)),
             .key(KeySpec(action: .toggleAscii, width: 11, style: .fn)),
@@ -115,27 +119,29 @@ enum KeyboardLayout {
 
     static let digits: [[RowItem]] = [
         texts(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], width: 10),
+        // F23：英文态换成微信英文 123 排布 `- / : _ ( ) # & @ "`，逐键半角直接上屏（下划线保留字体基线）
         [
             .key(KeySpec(action: .text("-"), label: "-", width: 10)),
             .key(KeySpec(action: .text("/"), label: "/", width: 10)),
             .key(KeySpec(action: .text(":"), label: ":", width: 10)),
-            .key(KeySpec(action: .text("～"), label: "～", asciiLabel: "~", asciiText: "~", width: 10)),
+            .key(KeySpec(action: .text("～"), label: "～", asciiLabel: "_", asciiText: "_", width: 10)),
             .key(KeySpec(action: .text("("), label: "(", width: 10)),
             .key(KeySpec(action: .text(")"), label: ")", width: 10)),
-            .key(KeySpec(action: .text("…"), label: "…", width: 10)),
-            .key(KeySpec(action: .text("@"), label: "@", width: 10)),
-            .key(KeySpec(action: .text("“"), label: "“", width: 10)),
-            .key(KeySpec(action: .text("”"), label: "”", width: 10)),
+            .key(KeySpec(action: .text("…"), label: "…", asciiLabel: "#", asciiText: "#", width: 10)),
+            .key(KeySpec(action: .text("@"), label: "@", asciiLabel: "&", asciiText: "&", width: 10)),
+            .key(KeySpec(action: .text("“"), label: "“", asciiLabel: "@", asciiText: "@", width: 10)),
+            .key(KeySpec(action: .text("”"), label: "”", asciiLabel: "\"", asciiText: "\"", width: 10)),
         ],
+        // F23：英文态第 3 行 `. , ? ! … '`（与中文 `。 ， 、 ? ! .` 同格），不再有重复的点号和顿号
         [
             .key(KeySpec(action: .page(.symbols), label: "符号", width: 13, style: .fn)),
             .spacer(2.5),
             .key(KeySpec(action: .text("。"), label: "。", asciiLabel: ".", asciiText: ".", width: 11.5)),
             .key(KeySpec(action: .text("，"), label: "，", asciiLabel: ",", asciiText: ",", width: 11.5)),
-            .key(KeySpec(action: .text("、"), label: "、", width: 11.5)),
-            .key(KeySpec(action: .text("？"), label: "?", asciiText: "?", width: 11.5)),
-            .key(KeySpec(action: .text("！"), label: "!", asciiText: "!", width: 11.5)),
-            .key(KeySpec(action: .text("."), label: ".", width: 11.5)),
+            .key(KeySpec(action: .text("、"), label: "、", asciiLabel: "?", asciiText: "?", width: 11.5)),
+            .key(KeySpec(action: .text("？"), label: "?", asciiLabel: "!", asciiText: "!", width: 11.5)),
+            .key(KeySpec(action: .text("！"), label: "!", asciiLabel: "…", asciiText: "…", width: 11.5)),
+            .key(KeySpec(action: .text("."), label: ".", asciiLabel: "'", asciiText: "'", width: 11.5)),
             .spacer(2.5),
             .key(KeySpec(action: .backspace, icon: .backspace, width: 13, style: .fn)),
         ],
@@ -143,24 +149,33 @@ enum KeyboardLayout {
             back(14),
             .key(KeySpec(action: .page(.emoji), icon: .emoji, width: 9.5, style: .fn)),
             .key(KeySpec(action: .page(.number), icon: .pad, width: 9.5, style: .fn)),
-            .key(KeySpec(action: .space, label: "空格", width: 45)),
+            // F22：对标微信输入法，空格右侧（主键盘「中/英」所在 67%–78% 热区）直接是独立「换行」键；
+            // F23：换行后自动回主键盘（KeyboardView.fire），中英不变
+            .key(KeySpec(action: .space, label: "空格", width: 33)),
+            .key(KeySpec(action: .text("\n"), label: "换行", width: 12, style: .fn)),
             returnKey(22),
         ],
     ]
 
+    // F23：左栏对标微信九宫格，上三行总高四等分为 @ % - + 四个独立键（+ 可直接点，- 上滑出 + 保留）
     static let number: [[RowItem]] = [
         [
-            .key(KeySpec(action: .text("@"), label: "@", width: 18, style: .fn)),
+            .stack([
+                KeySpec(action: .text("@"), label: "@", width: 18, style: .fn),
+                KeySpec(action: .text("%"), label: "%", width: 18, style: .fn),
+                KeySpec(action: .text("-"), label: "-", hint: "+", width: 18, style: .fn),
+                KeySpec(action: .text("+"), label: "+", width: 18, style: .fn),
+            ], rowSpan: 3, width: 18),
         ] + texts(["1", "2", "3"], width: 21) + [
             .key(KeySpec(action: .backspace, icon: .backspace, width: 19, style: .fn)),
         ],
         [
-            .key(KeySpec(action: .text("%"), label: "%", width: 18, style: .fn)),
+            .spacer(18),
         ] + texts(["4", "5", "6"], width: 21) + [
             .key(KeySpec(action: .space, label: "空格", width: 19)),
         ],
         [
-            .key(KeySpec(action: .text("-"), label: "-", hint: "+", width: 18, style: .fn)),
+            .spacer(18),
         ] + texts(["7", "8", "9"], width: 21) + [
             .key(KeySpec(action: .page(.emoji), icon: .emoji, width: 19)),
         ],
@@ -198,7 +213,7 @@ enum KeyboardLayout {
                 back(14),
                 .key(KeySpec(action: .toggleSymbolLang, label: "中/英", width: 14, style: .fn)),
                 .key(KeySpec(action: .space, label: "空格", width: 32)),
-                // 独立「换行」：直接插入换行符，不走回车键的发送 / 搜索动作
+                // 独立「换行」：直接插入换行符，不走回车键的发送 / 搜索动作；F23：换行后自动回主键盘
                 .key(KeySpec(action: .text("\n"), label: "换行", width: 18, style: .fn)),
                 returnKey(22),
             ],
@@ -249,8 +264,10 @@ enum KeyboardLayout {
         "n": (["N", "n"], 0),
         "m": (["m", "M"], 1),
     ]
-    private static let commaZhPopup = (["。", "？", "！", "、", "@", "…"], 0)
-    private static let commaEnPopup = ([".", "?", "!", "@", ";", ":"], 0)
+    // F23：最左加「换行」（选中插入换行符 U+000A，不上屏汉字），默认项仍是第 2 项（中文「。」/ 英文「,」）
+    static let newlinePopupItem = "换行"
+    private static let commaZhPopup = ([newlinePopupItem, "。", "？", "！", "、", "@", "…"], 1)
+    private static let commaEnPopup = ([newlinePopupItem, ",", "?", "!", "@", ";", ":"], 1)
 
     static func longPressPopup(_ id: String?, asciiMode: Bool) -> (items: [String], defaultIndex: Int)? {
         guard let id else { return nil }

@@ -25,7 +25,8 @@ final class KeyPopupView: UIView {
         labels = items.map { text in
             let l = UILabel()
             l.text = text
-            l.font = .systemFont(ofSize: fontSize)
+            // F23：双字项（逗号气泡里的「换行」）用较小字号，单行完整显示不裁切
+            l.font = .systemFont(ofSize: text.count > 1 && cellWidth < KeyPopupView.wideItemWidth ? min(fontSize, 15) : fontSize)
             l.textAlignment = .center
             l.adjustsFontSizeToFitWidth = true
             l.minimumScaleFactor = 0.6

@@ -522,7 +522,7 @@ keys = section("preset_keys", "preset_keyboards").replace("preset_keys:\n", """p
   Qi_symbols: {label: 符号, send: Eisu_toggle, select: .qi_symbols}
   Qi_sym_en: {label: 中/英, send: Eisu_toggle, select: symbols_en}
   Qi_sym_zh: {label: 中/英, send: Eisu_toggle, select: symbols}
-  Qi_newline: {label: 换行, commit: "\\n"}
+  Qi_newline: {label: 换行, commit: "\\n", select: .default}
   Qi_digits: {label: '123', send: Eisu_toggle, select: digits}
   Qi_number: {label: 'ic@qi_pad', send: Eisu_toggle, select: number}
   Qi_back: {label: 'ic@qi_back', send: Eisu_toggle, select: .default}
@@ -1599,6 +1599,119 @@ patch(IMS,
       "                ContextCompat.getMainExecutor(this@TrimeInputMethodService).execute { qiAttachDeferredInputView() }\n",
       "                ContextCompat.getMainExecutor(this@TrimeInputMethodService).execute { qiAttachDeferredInputView() }\n"
       "                com.osfans.trime.qi.QiGlyphProbe.start(ThemeManager.activeTheme.fonts.candidate)\n")
+
+# F23（design/mobile-keyboard.json，对标微信输入法 4.0.2，与 iOS 1:1）：
+# 1. 英文态专用上滑 qi_ascii_swipe_up：主键盘标点键中文「，」上滑「。」、英文「.」上滑「,」（含单次 Shift / 大写锁定）
+patch("app/src/main/java/com/osfans/trime/data/theme/model/TextKeyboard.kt",
+      "        val ascii: KeyActionToken? = null,\n",
+      "        val ascii: KeyActionToken? = null,\n"
+      "        val qiAsciiSwipeUp: KeyActionToken? = null,\n")
+patch(KB + "Key.kt",
+      "    var edgeFlags = 0\n",
+      "    /** 一炁 F23：英文态专用上滑（qi_ascii_swipe_up），中文态仍用 swipe_up */\n"
+      "    private val qiAsciiSwipeUp: KeyAction? = keyDef?.qiAsciiSwipeUp.orAbsent?.let { theme.resolveAction(it) }\n\n"
+      "    var edgeFlags = 0\n")
+patch(KB + "Key.kt",
+      "    fun getAction(behavior: KeyBehavior): KeyAction? = keyActions[behavior]",
+      "    fun getAction(behavior: KeyBehavior): KeyAction? = qiAsciiSwipeUp?.takeIf { behavior == KeyBehavior.SWIPE_UP && qiIsAsciiMode() }\n"
+      "        ?: keyActions[behavior]")
+patch(KB + "Key.kt",
+      "(longClick ?: keyActions[KeyBehavior.SWIPE_UP])?.getLabel(parent)",
+      "(qiAsciiSwipeUp?.takeIf { qiIsAsciiMode() } ?: longClick ?: keyActions[KeyBehavior.SWIPE_UP])?.getLabel(parent)")
+# 2. 回车键处于发送 / 搜索 / 前往（IME_ACTION_SEND / SEARCH / GO）时品牌绿底白字，按下态加深（accent_hilited_back）
+patch("app/src/main/java/com/osfans/trime/ime/broadcast/EnterKeyDisplayDelegate.kt",
+      "        const val DEFAULT_LABEL = \"Enter\"\n",
+      "        const val DEFAULT_LABEL = \"Enter\"\n\n"
+      "        /** 一炁 F23：回车键当前是发送 / 搜索 / 前往等主要提交动作（键帽改用品牌绿强调色） */\n"
+      "        @Volatile\n"
+      "        var qiPrimary = false\n"
+      "            private set\n")
+patch("app/src/main/java/com/osfans/trime/ime/broadcast/EnterKeyDisplayDelegate.kt",
+      "        val action = EditorEnterAction.resolve(inputType, imeOptions, actionId, actionLabel)\n",
+      "        val action = EditorEnterAction.resolve(inputType, imeOptions, actionId, actionLabel)\n"
+      "        val qiWasPrimary = qiPrimary\n"
+      "        qiPrimary = action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO\n")
+patch("app/src/main/java/com/osfans/trime/ime/broadcast/EnterKeyDisplayDelegate.kt",
+      "        if (keyLabel == label) return\n",
+      "        if (keyLabel == label && qiWasPrimary == qiPrimary) return\n")
+patch(KB + "Key.kt",
+      "    init {\n        if (keyDef != null) {\n",
+      "    // 一炁 F23：发送 / 搜索 / 前往态的回车键用 design/tokens.json 品牌绿（accent_back），按下 accent_hilited_back\n"
+      "    private val qiAccentReturn: Boolean\n"
+      "        get() = click?.code == KeyEvent.KEYCODE_ENTER && com.osfans.trime.ime.broadcast.EnterKeyDisplayDelegate.qiPrimary\n"
+      "    private val qiAccentBack by schemeColor { runCatching { ColorManager.getDrawable(\"accent_back\") }.getOrNull() ?: keyBackground }\n"
+      "    private val qiAccentHlBack by schemeColor { runCatching { ColorManager.getDrawable(\"accent_hilited_back\") }.getOrNull() ?: qiAccentBack }\n"
+      "    private val qiAccentText by schemeColor { getColor(\"accent_text\", android.graphics.Color.WHITE) }\n\n"
+      "    init {\n        if (keyDef != null) {\n")
+patch(KB + "Key.kt",
+      "    fun getBackgroundDrawable(): Drawable? = when (appearanceType) {\n",
+      "    fun getBackgroundDrawable(): Drawable? = if (qiAccentReturn) {\n"
+      "        if (isPressed) qiAccentHlBack else qiAccentBack\n"
+      "    } else when (appearanceType) {\n")
+patch(KB + "Key.kt",
+      "    fun getTextColor(): Int = when (appearanceType) {\n",
+      "    fun getTextColor(): Int = if (qiAccentReturn) qiAccentText else when (appearanceType) {\n")
+# 逗号 / 句号长按气泡最左的「换行」：提交真正的换行符 U+000A（组合中先上屏候选），绝不上屏汉字「换行」
+patch(KB + "KeyView.kt",
+      "theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = action)),",
+      "theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = if (action == \"换行\") \"\\n\" else action)),")
+# 气泡里的双字项（换行）用较小字号 14sp，单行完整显示（单字仍 popup_text_size）。
+# 注意 view(::AutoScaleTextView) { } 的接收者是 TextView，裸写 text 会取到 TextView 自己（此时为空）的文字，
+# 必须用 this@PopupKeyUi.text 取气泡项标签（F23-fix：QA 实测此前「换行」按 22sp 绘制只露出「换」）
+patch(POP + "PopupKeyboardUi.kt",
+      "            textSize = theme.style.popupTextSize\n",
+      "            textSize = this@PopupKeyUi.text.let { label ->\n"
+      "                if (label.length > 1 && !label.startsWith(\"ic@\") && label.any { Character.isIdeographic(it.code) }) {\n"
+      "                    minOf(theme.style.popupTextSize, 14f)\n"
+      "                } else {\n"
+      "                    theme.style.popupTextSize\n"
+      "                }\n"
+      "            }\n")
+# F23-fix-2 真根因：上游 keyUis 把非单个 ASCII 的气泡项先 resolveAction(label).getLabel()，再只取首个码位
+# （String(Character.toChars(it.codePointAt(0)))），「换行」进 PopupKeyUi 前就被截成「换」，长度 1 也就不缩字号。
+# 含 CJK 表意字的多字标签（换行）整串保留；单字 / 图标 / 其他多字预设仍按上游取首字。上屏值取 keys（"换行"→"\n"），不受影响。
+patch(POP + "PopupKeyboardUi.kt",
+      "                        it.isNotEmpty() -> String(Character.toChars(it.codePointAt(0)))\n",
+      "                        it.codePointCount(0, it.length) > 1 && it.any { c -> Character.isIdeographic(c.code) } -> it\n"
+      "                        it.isNotEmpty() -> String(Character.toChars(it.codePointAt(0)))\n")
+# 3. 九宫格左栏 qi_left_stack：上三行左列的按键（@ % - +）按顺序把上三行总高等分，键间保留 vertical_gap
+patch("app/src/main/java/com/osfans/trime/data/theme/model/TextKeyboard.kt",
+      "    val asciiKeyboard: String = \"\",\n",
+      "    val asciiKeyboard: String = \"\",\n"
+      "    val qiLeftStack: Boolean = false,\n")
+patch(KB + "Keyboard.kt",
+      "            mKeys.forEachIndexed { index, key ->\n",
+      "            // 一炁 F23：左列纵向等分（九宫格 @ % - +）：首键所在列、末行以上的键按出现顺序平分该列总高\n"
+      "            if (selfConfig.qiLeftStack && mKeys.isNotEmpty()) {\n"
+      "                val first = mKeys[0]\n"
+      "                val colRight = first.x + first.width\n"
+      "                val lastRow = mKeys.maxOf { it.row }\n"
+      "                val stack = mKeys.filter { it.row < lastRow && it.x < colRight }\n"
+      "                if (stack.size > 1) {\n"
+      "                    val top = stack.minOf { it.y }\n"
+      "                    val span = stack.maxOf { it.y + it.height } - top\n"
+      "                    stack.forEachIndexed { i, k ->\n"
+      "                        val y0 = top + span * i / stack.size\n"
+      "                        k.x = first.x\n"
+      "                        k.width = first.width\n"
+      "                        k.y = y0\n"
+      "                        k.height = top + span * (i + 1) / stack.size - y0\n"
+      "                        k.column = 0\n"
+      "                    }\n"
+      "                }\n"
+      "            }\n\n"
+      "            mKeys.forEachIndexed { index, key ->\n")
+# 5. 123 / 全符号页「换行」（Qi_newline，select: .default）：先换行，再自动回主键盘，继承当前中英（不重置 ascii_mode）
+patch(KB + "CommonKeyboardActionListener.kt",
+      "                            service.commitText(qiText)\n"
+      "                        }\n"
+      "                        false\n"
+      "                    }\n",
+      "                            service.commitText(qiText)\n"
+      "                        }\n"
+      "                        if (action.select.isNotEmpty()) keyboardWindow.switchKeyboard(action.select, qiInheritAscii = true)\n"
+      "                        false\n"
+      "                    }\n")
 
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {

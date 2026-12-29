@@ -38,7 +38,8 @@ preset_keyboards:
     - {width: 1.5}
     - {click: Qi_backspace, width: 13.5, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Qi_digits, width: 19, key_text_size: 15, key_back_color: fn_back, key_text_color: fn_text}
-    - {click: ',', label: '，', ascii: {commit: ',', label: ','}, swipe_up: {commit: '。', label: '。'}, popup: ['^。', '？', '！', '、', '@', '…', '|', '^.', '?', '!', '@', ';', ':'], width: 10}
+    # F23：英文态（含单次 Shift / 大写锁定）键帽「.」副标「,」，单击 . 上滑 ,；长按气泡最左「换行」（选中插入换行符），默认项仍为 。/ ,
+    - {click: ',', label: '，', ascii: {commit: '.', label: '.'}, swipe_up: {commit: '。', label: '。'}, qi_ascii_swipe_up: {commit: ',', label: ','}, popup: ['换行', '^。', '？', '！', '、', '@', '…', '|', '换行', '^,', '?', '!', '@', ';', ':'], width: 10}
     - {click: space, width: 38, key_text_color: secondary_text}
     - {click: Qi_lang, width: 11, key_text_size: 14, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Return, width: 22, key_back_color: fn_back, key_text_color: fn_text}
@@ -62,27 +63,32 @@ preset_keyboards:
     - {click: {commit: '-', label: '-'}}
     - {click: {commit: '/', label: '/'}}
     - {click: {commit: ':', label: ':'}}
-    - {click: '～', ascii: {commit: '~', label: '~'}}
+    # F23：英文态换成微信英文 123 排布 `- / : _ ( ) # & @ "`，逐键半角直接上屏（下划线保留字体基线）
+    - {click: '～', ascii: {commit: '_', label: '_'}}
     - {click: {commit: '(', label: '('}}
     - {click: {commit: ')', label: ')'}}
-    - {click: '…'}
-    - {click: {commit: '@', label: '@'}}
-    - {click: '“'}
-    - {click: '”'}
+    - {click: '…', ascii: {commit: '#', label: '#'}}
+    - {click: {commit: '@', label: '@'}, ascii: {commit: '&', label: '&'}}
+    - {click: '“', ascii: {commit: '@', label: '@'}}
+    - {click: '”', ascii: {commit: '"', label: '"'}}
     - {click: Qi_symbols, width: 13, key_back_color: fn_back, key_text_color: fn_text}
     - {width: 2.5}
+    # F23：英文态第 3 行 `. , ? ! … '`（与中文 `。 ， 、 ? ! .` 同格），不再有重复的点号和顿号
     - {click: '。', ascii: {commit: '.', label: '.'}, width: 11.5}
     - {click: '，', ascii: {commit: ',', label: ','}, width: 11.5}
-    - {click: '、', width: 11.5}
-    - {click: '？', label: '?', ascii: {commit: '?', label: '?'}, width: 11.5}
-    - {click: '！', label: '!', ascii: {commit: '!', label: '!'}, width: 11.5}
-    - {click: {commit: '.', label: '.'}, width: 11.5}
+    - {click: '、', ascii: {commit: '?', label: '?'}, width: 11.5}
+    - {click: '？', label: '?', ascii: {commit: '!', label: '!'}, width: 11.5}
+    - {click: '！', label: '!', ascii: {commit: '…', label: '…'}, width: 11.5}
+    - {click: {commit: '.', label: '.'}, ascii: {commit: "'", label: "'"}, width: 11.5}
     - {width: 2.5}
     - {click: Qi_backspace, width: 13, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Qi_back, width: 14, key_back_color: accent_back, key_text_color: accent_text}
     - {click: Qi_emoji, width: 9.5, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Qi_number, width: 9.5, key_back_color: fn_back, key_text_color: fn_text}
-    - {click: Qi_space, width: 45}
+    # F22：对标微信输入法，空格右侧（主键盘「中/英」所在 67%–78% 拇指热区）直接是独立「换行」键
+    # F23：Qi_newline 换行后自动回主键盘（select: .default，继承当前中英）
+    - {click: Qi_space, width: 33}
+    - {click: Qi_newline, width: 12, key_back_color: fn_back, key_text_color: fn_text}
     - {click: Return, width: 22, key_back_color: fn_back, key_text_color: fn_text}
 
   number:
@@ -90,18 +96,21 @@ preset_keyboards:
     ascii_mode: 1
     width: 20
     height: 40
+    # F23：左栏对标微信九宫格，上三行总高四等分为 @ % - + 四个独立键（- 上滑 / 长按出 + 保留），均半角直接上屏
+    qi_left_stack: true
     keys:
-    - {click: '@', width: 18, key_back_color: fn_back, key_text_color: fn_text}
+    - {click: {commit: '@', label: '@'}, width: 18, key_back_color: fn_back, key_text_color: fn_text}
     - {click: '1', width: 21}
     - {click: '2', width: 21}
     - {click: '3', width: 21}
     - {click: Qi_backspace, width: 19, key_back_color: fn_back, key_text_color: fn_text}
-    - {click: '%', width: 18, key_back_color: fn_back, key_text_color: fn_text}
+    - {click: {commit: '%', label: '%'}, width: 18, key_back_color: fn_back, key_text_color: fn_text}
     - {click: '4', width: 21}
     - {click: '5', width: 21}
     - {click: '6', width: 21}
     - {click: Qi_space, width: 19}
-    - {click: '-', long_click: '+', swipe_up: {commit: '+', label: '+'}, width: 18, key_back_color: fn_back, key_text_color: fn_text}
+    - {click: {commit: '-', label: '-'}, long_click: {commit: '+', label: '+'}, swipe_up: {commit: '+', label: '+'}, width: 9, key_back_color: fn_back, key_text_color: fn_text}
+    - {click: {commit: '+', label: '+'}, width: 9, key_back_color: fn_back, key_text_color: fn_text}
     - {click: '7', width: 21}
     - {click: '8', width: 21}
     - {click: '9', width: 21}

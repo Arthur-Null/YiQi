@@ -112,6 +112,7 @@ preset_color_schemes:
     fn_back: 0xC8CDD6
     fn_text: 0x1F1F1F
     accent_back: 0x2FB36D
+    accent_hilited_back: 0x27975C
     accent_text: 0xFFFFFF
     popup_back_color: 0xFFFFFF
     popup_text_color: 0x1F1F1F
@@ -159,6 +160,7 @@ preset_color_schemes:
     fn_back: 0x343437
     fn_text: 0xF5F5F7
     accent_back: 0x2BAA66
+    accent_hilited_back: 0x228F55
     accent_text: 0xFFFFFF
     popup_back_color: 0x2E2E30
     popup_text_color: 0xF5F5F7

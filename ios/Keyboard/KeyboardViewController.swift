@@ -506,6 +506,14 @@ final class KeyboardViewController: UIInputViewController {
         return KeyboardLayout.enterLabels[key] ?? "换行"
     }
 
+    /// F23：发送 / 搜索 / 前往类主要提交动作（与安卓 IME_ACTION_SEND / SEARCH / GO 一致），回车键用品牌绿强调色
+    private var returnKeyIsPrimary: Bool {
+        switch textDocumentProxy.returnKeyType {
+        case .send, .search, .google, .yahoo, .go, .route, .join: return true
+        default: return false
+        }
+    }
+
     private func refreshUI() {
         topBar.update(
             snapshot: currentSnapshot,
@@ -518,6 +526,7 @@ final class KeyboardViewController: UIInputViewController {
             asciiMode: currentSnapshot.asciiMode,
             schemeTitle: currentSnapshot.schema.title,
             returnLabel: returnKeyLabel,
+            returnAccent: returnKeyIsPrimary,
             showGlobe: needsInputModeSwitchKey,
             candidates: currentSnapshot.candidates,
             hasMoreCandidates: currentSnapshot.hasMoreCandidates,

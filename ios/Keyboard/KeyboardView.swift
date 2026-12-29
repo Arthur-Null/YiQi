@@ -43,6 +43,15 @@ final class KeyCell: UIView {
 
     var pressed = false { didSet { if pressed != oldValue { updateBackground() } } }
     var enabled = true { didSet { alpha = enabled ? 1 : 0.45 } }
+    /// F23：动态覆盖键帽样式（回车键在发送 / 搜索 / 前往态改用品牌绿强调色），nil 用布局里的样式
+    var styleOverride: KeyStyle? {
+        didSet {
+            guard styleOverride != oldValue else { return }
+            applyTextColor()
+            updateBackground()
+        }
+    }
+    private var style: KeyStyle { styleOverride ?? spec.style }
 
     init(spec: KeySpec) {
         self.spec = spec
@@ -70,10 +79,7 @@ final class KeyCell: UIView {
         addSubview(iconView)
         addSubview(glyphView)
 
-        let textColor = spec.style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
-        mainLabel.textColor = textColor
-        iconView.tintColor = textColor
-        glyphView.tintColor = textColor
+        applyTextColor()
         switch spec.action {
         case .letter:
             mainLabel.font = .systemFont(ofSize: KeyboardTheme.letterLowerSize)
@@ -94,6 +100,13 @@ final class KeyCell: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func applyTextColor() {
+        let textColor = style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
+        mainLabel.textColor = textColor
+        iconView.tintColor = textColor
+        glyphView.tintColor = textColor
+    }
 
     func setIcon(_ newIcon: KeyIcon?) {
         guard newIcon != icon || iconView.image == nil else { return }
@@ -120,7 +133,7 @@ final class KeyCell: UIView {
     /// 分段着色的标签（符号页「中/英」：当前项实色，其余淡色）；与安卓 KeyView 的 qiSymLang 分支一致
     func setSegments(_ parts: [(text: String, active: Bool)]) {
         let font = mainLabel.font ?? .systemFont(ofSize: KeyboardTheme.functionCJKSize, weight: .medium)
-        let base = spec.style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
+        let base = style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
         let str = NSMutableAttributedString()
         for p in parts {
             str.append(NSAttributedString(string: p.text, attributes: [
@@ -133,7 +146,7 @@ final class KeyCell: UIView {
     }
 
     private func updateBackground() {
-        switch spec.style {
+        switch style {
         case .normal: backgroundColor = pressed ? KeyboardTheme.keyHighlight : KeyboardTheme.keyBack
         case .fn: backgroundColor = pressed ? KeyboardTheme.fnHighlight : KeyboardTheme.fnBack
         case .accent: backgroundColor = pressed ? KeyboardTheme.accentHighlight : KeyboardTheme.accentBack
@@ -208,18 +221,30 @@ final class KeyGridView: UIView {
     private(set) var cellRows: [[KeyCell]] = []
     private var rows: [[RowItem]] = []
     private var rowFrames: [CGRect] = []
+    /// F23：纵向等分列（RowItem.stack）的按键，按出现顺序；hit 为整列命中区（含行首 / 顶边外扩）
+    private var stacks: [[KeyCell]] = []
+    private var stackHits: [(area: CGRect, cells: [KeyCell])] = []
 
-    var cells: [KeyCell] { cellRows.flatMap { $0 } }
+    var cells: [KeyCell] { cellRows.flatMap { $0 } + stacks.flatMap { $0 } }
 
     func setRows(_ newRows: [[RowItem]]) {
         cells.forEach { $0.removeFromSuperview() }
         rows = newRows
+        stacks = []
+        func make(_ spec: KeySpec) -> KeyCell {
+            let c = KeyCell(spec: spec)
+            addSubview(c)
+            return c
+        }
         cellRows = newRows.map { row in
             row.compactMap { item -> KeyCell? in
-                guard case .key(let spec) = item else { return nil }
-                let c = KeyCell(spec: spec)
-                addSubview(c)
-                return c
+                switch item {
+                case .key(let spec): return make(spec)
+                case .stack(let specs, _, _):
+                    stacks.append(specs.map(make))
+                    return nil
+                case .spacer: return nil
+                }
             }
         }
         setNeedsLayout()
@@ -236,6 +261,8 @@ final class KeyGridView: UIView {
         let rowH = (bounds.height - vGap * (n - 1)) / n
         rowFrames = []
         rowSplits = []
+        stackHits = []
+        var si = 0
         for (ri, row) in rows.enumerated() {
             let y = CGFloat(ri) * (rowH + vGap)
             rowFrames.append(CGRect(x: 0, y: y - vGap / 2, width: bounds.width, height: rowH + vGap))
@@ -243,9 +270,40 @@ final class KeyGridView: UIView {
             var ci = 0
             for item in row {
                 let w = bounds.width * item.width / 100
-                if case .key = item {
+                switch item {
+                case .key:
                     cellRows[ri][ci].frame = CGRect(x: x + hGap / 2, y: y, width: w - hGap, height: rowH).integral
                     ci += 1
+                case .stack(_, let span, _):
+                    // 跨 span 行的总高按键数等分，键间同样留 vGap，与相邻各行键帽上下对齐
+                    let stackCells = stacks[si]
+                    si += 1
+                    let total = CGFloat(span) * rowH + CGFloat(span - 1) * vGap
+                    // F23-fix：顶 / 底沿取首行 / 末行键帽取整后的边，与右侧各行像素级齐平；
+                    // 按物理像素分配：键间空隙固定为 vGap（不取整到点，避免 9 / 10 / 9pt 不等），
+                    // 除不尽的像素逐个加给键高（各键高差 ≤ 1px），不再堆进中间空隙
+                    let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+                    let top = CGRect(x: 0, y: y, width: 1, height: rowH).integral.minY
+                    let bottom = CGRect(x: 0, y: y + CGFloat(span - 1) * (rowH + vGap), width: 1, height: rowH).integral.maxY
+                    let colX = CGRect(x: x + hGap / 2, y: 0, width: w - hGap, height: 1).integral
+                    let n = max(stackCells.count, 1)
+                    let gapPx = (vGap * scale).rounded()
+                    let keysPx = ((bottom - top) * scale).rounded() - gapPx * CGFloat(n - 1)
+                    let basePx = floor(keysPx / CGFloat(n))
+                    let extra = Int(keysPx - basePx * CGFloat(n))
+                    var cursorPx = (top * scale).rounded()
+                    for (k, c) in stackCells.enumerated() {
+                        let hPx = basePx + (k >= n - extra ? 1 : 0)
+                        c.frame = CGRect(x: colX.minX, y: cursorPx / scale, width: colX.width, height: hPx / scale)
+                        cursorPx += hPx + gapPx
+                    }
+                    // 行首列 / 首行向外扩到可触边界（cell(at:) 已限定 bounds 外扩 4 / 12pt）；用有限值避免浮点吞掉宽高
+                    let minX = x == 0 ? -100 : x
+                    let minY = ri == 0 ? -100 : y - vGap / 2
+                    stackHits.append((CGRect(x: minX, y: minY, width: x + w - minX, height: y + total + vGap / 2 - minY),
+                                      stackCells))
+                case .spacer:
+                    break
                 }
                 x += w
             }
@@ -270,6 +328,12 @@ final class KeyGridView: UIView {
 
     func cell(at p: CGPoint) -> KeyCell? {
         guard !rowFrames.isEmpty, bounds.insetBy(dx: -4, dy: -12).contains(p) else { return nil }
+        // 纵向等分列：键间空隙按中线平分给上下两键
+        for hit in stackHits where hit.area.contains(p) {
+            let vGap = KeyboardTheme.verticalGap
+            let i = hit.cells.lastIndex { p.y >= $0.frame.minY - vGap / 2 } ?? 0
+            return hit.cells[i]
+        }
         var ri = rowFrames.firstIndex { p.y < $0.maxY } ?? rowFrames.count - 1
         ri = max(0, min(ri, cellRows.count - 1))
         let row = cellRows[ri]
@@ -320,6 +384,8 @@ final class KeyboardView: UIView {
     private var symbolsAscii = false
     private var schemeTitle = "小鹤双拼"
     private var returnLabel = "换行"
+    /// F23：回车键处于发送 / 搜索 / 前往等主要提交动作态，键帽改用品牌绿底白字
+    private var returnAccent = false
     private var showGlobe = false
     private var candidates: [QiCandidate] = []
     private var hasMoreCandidates = false
@@ -515,7 +581,7 @@ final class KeyboardView: UIView {
     /// 回到进入面板前的按键页（表情 / 剪贴板 / 候选面板的「←」）。
     func closePanel() { setPage(previousPage) }
 
-    func configure(asciiMode: Bool, schemeTitle: String, returnLabel: String, showGlobe: Bool,
+    func configure(asciiMode: Bool, schemeTitle: String, returnLabel: String, returnAccent: Bool = false, showGlobe: Bool,
                    candidates: [QiCandidate], hasMoreCandidates: Bool, latestClip: String?, hasFullAccess: Bool) {
         if self.showGlobe != showGlobe {
             self.showGlobe = showGlobe
@@ -527,6 +593,7 @@ final class KeyboardView: UIView {
         self.asciiMode = asciiMode
         self.schemeTitle = schemeTitle
         self.returnLabel = returnLabel
+        self.returnAccent = returnAccent
         let previous = self.candidates
         self.candidates = candidates
         self.hasMoreCandidates = hasMoreCandidates
@@ -581,6 +648,7 @@ final class KeyboardView: UIView {
         case .toggleSymbolLang:
             c.setSegments([("中", !symbolsAscii), ("/", false), ("英", symbolsAscii)])
         case .returnKey:
+            c.styleOverride = returnAccent ? .accent : nil
             c.setText(returnLabel)
         case .command("paste"):
             c.enabled = hasFullAccess && !(latestClip?.isEmpty ?? true)
@@ -987,7 +1055,8 @@ final class KeyboardView: UIView {
 
     /// 长按选出的字符（大写 / 小写 / 带声调字母、标点）直接上屏，不经过拼音组合
     private func commitPopupPick(_ text: String, from c: KeyCell?) {
-        onDirectText?(text)
+        // F23：逗号 / 句号气泡里的「换行」插入真正的换行符，绝不上屏汉字「换行」
+        onDirectText?(text == KeyboardLayout.newlinePopupItem ? "\n" : text)
         if case .letter? = c?.spec.action, shiftState == .once {
             shiftState = .off
             refreshDynamic()
@@ -1110,6 +1179,8 @@ final class KeyboardView: UIView {
             }
         case .text(let t):
             onDirectText?(asciiMode ? (c.spec.asciiText ?? t) : t)
+            // F23：123 / 全符号页的独立「换行」换行后自动回主键盘（中英状态不变，同安卓 qiInheritAscii）
+            if t == "\n", currentPage == .digits || currentPage == .symbols { setPage(.qwerty) }
         case .shift:
             // 三态 Shift：单击单次大写，400ms 内双击锁定大写，再点取消；不改变按键底色
             let now = CACurrentMediaTime()
