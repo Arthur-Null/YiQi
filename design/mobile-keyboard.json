@@ -78,10 +78,22 @@
       "commaZh": { "items": ["换行", "。", "？", "！", "、", "@", "…"], "defaultIndex": 1 },
       "commaEn": { "items": ["换行", ",", "?", "!", "@", ";", ":"], "defaultIndex": 1 },
       "newlineItem": {
-        "note": "主键盘逗号 / 句号长按气泡最左的「换行」：选中插入真正的换行符 U+000A（组合中先上屏候选；Android commitText、iOS insertText，不触发发送），绝不上屏汉字「换行」；长按不动松手仍出默认项，左滑一格选它。双字项字号收小到 15，单行完整显示",
+        "note": "主键盘逗号 / 句号长按气泡最左的「换行」：选中插入换行（组合中先上屏候选），绝不上屏汉字「换行」；Android InputConnection.commitText(\"\\n\", 1) 插入 U+000A（不调用 performEditorAction、不派发 KEYCODE_ENTER），iOS insertText(\"\\r\") 插入单个 CR U+000D（绕过微信等对 \"\\n\" 的发送拦截，无反馈也不补发 LF）。长按不动松手仍出默认项。F25 对标微信：格宽为普通格 1.65 倍（Android 36dp → 约 59dp，iOS 38pt → 63pt），字号 16 常规字重单行居中；与右侧默认项之间留 6dp / pt 间隙，间隙中线画竖向细分隔线，不压进绿色高亮块。默认项中心仍对准被按键中心再左右夹回屏内；拖选按每格真实水平区间命中（相邻两格之间含间隙以中线为界），iOS 夹边平移量补回命中坐标。加宽规则适用于多候选气泡中含 CJK 表意字的多字项，单项预览不加宽",
         "label": "换行",
         "text": "\n",
-        "fontSizeMax": 15
+        "platformCommit": { "android": "\n", "ios": "\r" },
+        "widthScale": 1.65,
+        "fontSize": 16,
+        "fontWeight": "regular",
+        "divider": {
+          "position": "gapAfter",
+          "gap": 6,
+          "width": 1,
+          "heightRatio": 0.54,
+          "light": "#E0E3E8",
+          "dark": "#45454A"
+        },
+        "hitTest": "perCellRange"
       }
     },
     "backspaceRepeatDelayMs": 400,
@@ -132,7 +144,8 @@
     },
     "antiMistouch": {
       "androidKeyboardHeightDp": 238,
-      "iosKeyHeightPt": 48,
+      "iosKeyHeightPt": 44,
+      "iosKeyHeightNote": "F26：48 → 44pt，393pt 屏键帽约 33.7 × 44pt（宽高比约 0.77），对齐 iOS 微信 / 系统键盘；Android 键帽约 36.2 × 49.5dp（0.73）已与微信 Android 对齐，维持 238dp 不变。带副标键的主字下移 1pt，副标墨迹到大写顶、小写降部到底边各留约 5.7pt",
       "verticalGap": 10,
       "horizontalGap": 5,
       "iosSwitchKeyHysteresisHorizontalPt": 5.5,
@@ -176,7 +189,7 @@
       "keysCommitLabelVerbatim": true
     },
     "newlineKey": {
-      "note": "123 数字符号页与全符号页底行独立「换行」键（均紧贴动态回车左侧）：始终显示「换行」，直接插入换行符 U+000A（Android commitText，组合中先上屏候选；iOS insertText），不触发回车键的发送 / 搜索等编辑器动作；换行后自动回主键盘（qwerty），保持当前中英不变",
+      "note": "123 数字符号页与全符号页底行独立「换行」键（均紧贴动态回车左侧）：始终显示「换行」，直接插入换行（组合中先上屏候选；Android InputConnection.commitText(\"\\n\", 1) 插入 U+000A，不调用 performEditorAction、不派发 KEYCODE_ENTER；iOS insertText(\"\\r\") 插入单个 CR U+000D，绕过微信等对 \"\\n\" 的发送拦截，无反馈不补发 LF；右下角动态回车空闲态仍发 \"\\n\"，剪贴板粘贴保留原 \"\\n\"），不走回车键的发送 / 搜索等编辑器动作；换行后自动回主键盘（qwerty），保持当前中英不变",
       "label": "换行",
       "text": "\n",
       "pages": ["digits", "symbols", "symbolsEn"],
@@ -185,6 +198,33 @@
     "underscoreBaseline": {
       "note": "单字标点按墨迹光学居中，但下划线「_」例外：保留字体基线贴近键帽下部，与居中的短横「-」一眼区分",
       "opticalCenterExcludes": ["_"]
+    },
+    "letterCase": {
+      "note": "F26 对标微信：中文态主键盘 26 个字母键帽一律显示大写（仅视觉，点按仍向 Rime 发小写编码，vsgo 照常出「中国」，Shift 键状态不受影响）；英文态按 Shift 三态显示：关为小写，单次 / 锁定为大写。底行英文标点键三态都显示「.」（上滑「,」）。字号见 tokens.json mobileKeyboard.typography：大写 letterUpper 22 / 22，小写 letterLower 23 / 23.5（Android sp / iOS pt）。Android 由键盘 label_transform: uppercase 实现，iOS 在 KeyboardView.refresh 中以 shiftState != off || !asciiMode 判定。英文切回中文时清除英文遗留的单次 Shift / 大写锁定（中文键帽本就大写，残留状态看不出，会把 vsgo 打成 VSGO / 「V僧哦」）；中文态内主动点 Shift 仍可用。Android 由上游 KeyboardWindow.onRimeOptionUpdated（ascii_mode 变为 false）调用 Keyboard.resetShift() 同时清锁定与单次；iOS 在 KeyboardView.configure 检测 asciiMode true → false 时把 shiftState 置 off",
+      "shiftOnEnterChinese": "off",
+      "chinese": "upper",
+      "english": { "off": "lower", "once": "upper", "locked": "upper" },
+      "commitCase": "lowerUnlessShift"
+    },
+    "haptics": {
+      "note": "F26 按键触感 3 档，双端 1:1：设置页分段控件「按键触感」关闭 / 轻柔 / 标准，新装默认轻柔，切换后输入法实时生效（iOS 下次弹出键盘）。只在按下、长按、退格「清空」预览、候选 / 撤回点击与长按气泡切换格时震动，不开抬手震动、连发震动与按键音。iOS：常驻 UIImpactFeedbackGenerator(.light)，键盘出现、进入滑选 / 移光标态与每次震动后 prepare()；双指快速连打时新手指先震再同步提交上一键（提交顺序不变）。Android：API 29+ 预定义效果，设备不支持时控幅 createOneShot，再回退 KEYBOARD_TAP；无振子 / 无权限 / 模拟器静默降级",
+      "levels": ["off", "light", "standard"],
+      "default": "light",
+      "ios": {
+        "generator": "UIImpactFeedbackGenerator.light",
+        "intensity": {
+          "key": { "light": 0.60, "standard": 0.85 },
+          "longPress": { "light": 0.72, "standard": 0.95 },
+          "light": { "light": 0.50, "standard": 0.75, "note": "退格「清空」预览、候选 / 撤回 / 表情点选" }
+        },
+        "selection": "UISelectionFeedbackGenerator（长按气泡拖选、空格移光标步进）"
+      },
+      "android": {
+        "key": { "light": "EFFECT_TICK | oneShot 8ms/55", "standard": "EFFECT_CLICK | oneShot 12ms/110" },
+        "longPress": { "light": "EFFECT_CLICK | oneShot 12ms/90", "standard": "EFFECT_HEAVY_CLICK | oneShot 15ms/150" },
+        "selection": { "light": "EFFECT_TICK | oneShot 6ms/45", "standard": "EFFECT_TICK | oneShot 6ms/70" },
+        "fallback": "HapticFeedbackConstants.KEYBOARD_TAP"
+      }
     }
   },
   "pages": {

@@ -19,7 +19,7 @@ style:
   keyboard_padding_land: 60
   key_height: 44
   key_long_text_size: 14
-  key_text_size: 21
+  key_text_size: 23  # F26：小写字母 21 → 23（大写见 tokens.json letterUpper 22）
   key_width: 10.0
   label_text_size: 15
   symbol_text_size: 9
@@ -113,6 +113,8 @@ preset_color_schemes:
     fn_text: 0x1F1F1F
     accent_back: 0x2FB36D
     accent_hilited_back: 0x27975C
+    qi_key_shadow_color: 0x33000000  # F26 键帽底影（下移 1.2dp）
+    qi_key_outline_color: 0x14000000  # F26 键帽细描边（约 0.5dp，透明即不描）
     accent_text: 0xFFFFFF
     popup_back_color: 0xFFFFFF
     popup_text_color: 0x1F1F1F
@@ -161,6 +163,8 @@ preset_color_schemes:
     fn_text: 0xF5F5F7
     accent_back: 0x2BAA66
     accent_hilited_back: 0x228F55
+    qi_key_shadow_color: 0x22000000  # F26 键帽底影（下移 1.2dp）
+    qi_key_outline_color: 0x00000000  # F26 键帽细描边（约 0.5dp，透明即不描）
     accent_text: 0xFFFFFF
     popup_back_color: 0x2E2E30
     popup_text_color: 0xF5F5F7

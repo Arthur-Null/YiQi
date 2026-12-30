@@ -1,32 +1,49 @@
 import CoreText
 import UIKit
 
-// 按键触感：UIImpactFeedbackGenerator(.rigid) 低强度清脆微震，档位来自设置页（QiStore.haptic）。
+// 按键触感（F26 对标微信）：常驻 UIImpactFeedbackGenerator(.light) 温润饱满的短震，档位来自设置页（QiStore.haptic）。
+// .light 同强度下比 .rigid 柔和，强度整体上调：按键 0.60 / 0.85、长按 0.72 / 0.95、
+// 轻震（退格「清空」预览、候选 / 撤回 / 表情点选）0.50 / 0.75（轻柔 / 标准）。
+// 长按气泡拖选与空格移光标的步进用 UISelectionFeedbackGenerator。
 final class KeyHaptics {
     enum Kind { case key, light, longPress }
 
     static let shared = KeyHaptics()
     var level: QiHaptic = .light
-    private let generator = UIImpactFeedbackGenerator(style: .rigid)
+    private let generator = UIImpactFeedbackGenerator(style: .light)
+    private let selection = UISelectionFeedbackGenerator()
 
-    /// 键盘出现时与每次震动后预热，消除首次震动延迟。
+    /// 键盘出现时、进入滑选 / 移光标态时与每次震动后预热，消除首次震动延迟。
     func prepare() {
-        if level != .off { generator.prepare() }
+        guard level != .off else { return }
+        generator.prepare()
+        selection.prepare()
+    }
+
+    func prepareSelection() {
+        if level != .off { selection.prepare() }
     }
 
     func fire(_ kind: Kind) {
         let intensity: CGFloat
         switch (level, kind) {
         case (.off, _): return
-        case (.light, .key): intensity = 0.40
-        case (.light, .light): intensity = 0.35
-        case (.light, .longPress): intensity = 0.52
-        case (.standard, .key): intensity = 0.65
-        case (.standard, .light): intensity = 0.58
-        case (.standard, .longPress): intensity = 0.78
+        case (.light, .key): intensity = 0.60
+        case (.light, .light): intensity = 0.50
+        case (.light, .longPress): intensity = 0.72
+        case (.standard, .key): intensity = 0.85
+        case (.standard, .light): intensity = 0.75
+        case (.standard, .longPress): intensity = 0.95
         }
         generator.impactOccurred(intensity: intensity)
         generator.prepare()
+    }
+
+    /// 滑选 / 光标步进
+    func selectionChanged() {
+        guard level != .off else { return }
+        selection.selectionChanged()
+        selection.prepare()
     }
 }
 
@@ -59,9 +76,9 @@ final class KeyCell: UIView {
         isUserInteractionEnabled = false
         layer.cornerRadius = KeyboardTheme.keyCornerRadius
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOffset = CGSize(width: 0, height: 1)
-        layer.shadowOpacity = 0.13
+        layer.shadowOffset = KeyboardTheme.keyShadowOffset
         layer.shadowRadius = 0
+        applyChrome()
 
         mainLabel.textAlignment = .center
         mainLabel.adjustsFontSizeToFitWidth = true
@@ -100,6 +117,19 @@ final class KeyCell: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// F26：键帽底影与细轮廓随深浅色切换（浅色加深底影 + 0.5pt 低对比描边，深色保持克制、不描边）
+    private func applyChrome() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        layer.shadowOpacity = dark ? KeyboardTheme.keyShadowOpacityDark : KeyboardTheme.keyShadowOpacityLight
+        layer.borderWidth = dark ? 0 : KeyboardTheme.keyOutlineWidth
+        layer.borderColor = dark ? nil : KeyboardTheme.keyOutlineLight.cgColor
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if traitCollection.userInterfaceStyle != previous?.userInterfaceStyle { applyChrome() }
+    }
 
     private func applyTextColor() {
         let textColor = style == .accent ? KeyboardTheme.accentText : KeyboardTheme.text
@@ -168,7 +198,8 @@ final class KeyCell: UIView {
         let hasHint = !hintLabel.isHidden
         if hasHint {
             hintLabel.frame = CGRect(x: 0, y: 2, width: bounds.width, height: 11)
-            mainLabel.frame = CGRect(x: 2, y: 6, width: bounds.width - 4, height: bounds.height - 8)
+            // F26：44pt 键高下主字比原先再下移 1pt，大写顶到副标墨迹、小写降部到底边两侧留白均衡（各约 5.7pt）
+            mainLabel.frame = CGRect(x: 2, y: 8, width: bounds.width - 4, height: bounds.height - 10)
         } else {
             mainLabel.frame = bounds.insetBy(dx: 2, dy: 0)
         }
@@ -259,6 +290,12 @@ final class KeyGridView: UIView {
         let vGap = KeyboardTheme.verticalGap
         let hGap = KeyboardTheme.horizontalGap
         let rowH = (bounds.height - vGap * (n - 1)) / n
+        // F26：键帽按物理像素齐平取整——同宽键宽度、各行键高完全一致（不再逐键 .integral 造成 ±1pt 参差），
+        // 键帽在原分格内居中，误差 ≤ 0.5px；命中分界（rowSplits）仍由键帽 frame 推出，热区规则不变
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+        func px(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        let keyH = px(rowH)
+        func keyTop(_ ri: Int) -> CGFloat { px(CGFloat(ri) * (rowH + vGap) + rowH / 2 - keyH / 2) }
         rowFrames = []
         rowSplits = []
         stackHits = []
@@ -272,7 +309,8 @@ final class KeyGridView: UIView {
                 let w = bounds.width * item.width / 100
                 switch item {
                 case .key:
-                    cellRows[ri][ci].frame = CGRect(x: x + hGap / 2, y: y, width: w - hGap, height: rowH).integral
+                    let keyW = px(w - hGap)
+                    cellRows[ri][ci].frame = CGRect(x: px(x + w / 2 - keyW / 2), y: keyTop(ri), width: keyW, height: keyH)
                     ci += 1
                 case .stack(_, let span, _):
                     // 跨 span 行的总高按键数等分，键间同样留 vGap，与相邻各行键帽上下对齐
@@ -282,10 +320,10 @@ final class KeyGridView: UIView {
                     // F23-fix：顶 / 底沿取首行 / 末行键帽取整后的边，与右侧各行像素级齐平；
                     // 按物理像素分配：键间空隙固定为 vGap（不取整到点，避免 9 / 10 / 9pt 不等），
                     // 除不尽的像素逐个加给键高（各键高差 ≤ 1px），不再堆进中间空隙
-                    let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
-                    let top = CGRect(x: 0, y: y, width: 1, height: rowH).integral.minY
-                    let bottom = CGRect(x: 0, y: y + CGFloat(span - 1) * (rowH + vGap), width: 1, height: rowH).integral.maxY
-                    let colX = CGRect(x: x + hGap / 2, y: 0, width: w - hGap, height: 1).integral
+                    let top = keyTop(ri)
+                    let bottom = keyTop(ri + span - 1) + keyH
+                    let colW = px(w - hGap)
+                    let colX = CGRect(x: px(x + w / 2 - colW / 2), y: 0, width: colW, height: 1)
                     let n = max(stackCells.count, 1)
                     let gapPx = (vGap * scale).rounded()
                     let keysPx = ((bottom - top) * scale).rounded() - gapPx * CGFloat(n - 1)
@@ -482,7 +520,6 @@ final class KeyboardView: UIView {
     private var touchStates: [ObjectIdentifier: TouchState] = [:]
     private var repeatTimer: Timer?
     private let haptics = KeyHaptics.shared
-    private let slideHaptic = UISelectionFeedbackGenerator()
 
     static let contentInsets = UIEdgeInsets(top: 6, left: 2.5, bottom: 6, right: 2.5)
     static var preferredHeight: CGFloat {
@@ -590,6 +627,12 @@ final class KeyboardView: UIView {
         }
         let candChanged = self.candidates != candidates
         let clipChanged = self.latestClip != latestClip || self.hasFullAccess != hasFullAccess
+        // F26-fix：英文切回中文时清掉英文遗留的单次 Shift / 大写锁定。中文态键帽本来就显示大写，
+        // 残留状态肉眼看不出，会把 vsgo 打成 VSGO / 「V僧哦」；中文态内主动点 Shift 不受影响（只在切入中文的这一刻清）。
+        // 中英切换（含主键盘「中/英」、引擎随输入框自动切换）都经 refreshUI → configure，末尾 refreshDynamic 刷新 Shift 图标
+        if self.asciiMode && !asciiMode && shiftState != .off {
+            shiftState = .off
+        }
         self.asciiMode = asciiMode
         self.schemeTitle = schemeTitle
         self.returnLabel = returnLabel
@@ -629,8 +672,9 @@ final class KeyboardView: UIView {
         }
         switch s.action {
         case .letter(let ch):
-            // Shift 关显示小写 22pt；单次 / 锁定大写显示大写 20.5pt（tokens.json letterLower / letterUpper）
-            let upper = shiftState != .off
+            // 英文态：Shift 关显示小写 23.5pt，单次 / 锁定显示大写 22pt（tokens.json letterLower / letterUpper）；
+            // F26：中文态键帽一律显示大写（同微信，仅视觉），点按仍按 shiftState 发小写编码给 Rime（见 fire）
+            let upper = shiftState != .off || !asciiMode
             c.setText(upper ? ch.uppercased() : ch,
                       font: .systemFont(ofSize: upper ? KeyboardTheme.letterUpperSize : KeyboardTheme.letterLowerSize))
         case .text:
@@ -787,6 +831,11 @@ final class KeyboardView: UIView {
                     st.clearAllowed = false
                 }
             }
+            let loc = t.location(in: self)
+            // F26：新手指命中有效键就先震，再同步提交上一键（提交顺序不变），
+            // 触感不再被上一键的 Rime 计算与候选栏刷新拖后
+            let hapticDone = cell(at: loc) != nil
+            if hapticDone { haptics.fire(.key) }
             // 快速连打：新手指落下时，上一根还没抬起的普通点击立即生效；已在上滑预览的直接上屏副符号；
             // 横滑移光标与已打开的长按气泡不受影响
             for st in touchStates.values where !st.consumed && !st.sliding && st.popup == nil {
@@ -800,13 +849,13 @@ final class KeyboardView: UIView {
                     fire(c)
                 }
             }
-            let loc = t.location(in: self)
+            // 上一键可能切了页（123 / 符号 / 返回），按提交后的页面重新命中
             let c = cell(at: loc)
             let st = TouchState(cell: c, start: loc)
             touchStates[ObjectIdentifier(t)] = st
             guard let c else { continue }
             c.pressed = true
-            haptics.fire(.key)
+            if !hapticDone { haptics.fire(.key) }
             switch c.spec.action {
             case .backspace:
                 st.consumed = true
@@ -848,7 +897,7 @@ final class KeyboardView: UIView {
                     onMoveCursor?(delta)
                     st.lastSlideX += CGFloat(delta) * step
                     st.slideSteps += abs(delta)
-                    if haptics.level != .off { slideHaptic.selectionChanged() }
+                    haptics.selectionChanged()
                 }
                 continue
             }
@@ -880,6 +929,7 @@ final class KeyboardView: UIView {
             if let o = st.origin, o.spec.slidesCursor, abs(dx) >= o.spec.slideCursorTravel,
                abs(dx) > abs(dy) * Self.dominance, canSlideCursor() {
                 st.sliding = true
+                haptics.prepareSelection()
                 st.longPressTimer?.invalidate()
                 st.lastSlideX = loc.x
                 st.cell?.pressed = false
@@ -1030,6 +1080,7 @@ final class KeyboardView: UIView {
         let idx = max(0, min(table.defaultIndex, table.items.count - 1))
         let v = KeyPopupView(items: table.items, selectedIndex: idx)
         v.place(in: host, above: c.convert(c.bounds, to: host), anchorIndex: idx)
+        haptics.prepareSelection()
         st.popup = v
         st.popupCell = c
     }
@@ -1050,7 +1101,7 @@ final class KeyboardView: UIView {
         let idx: Int? = cancelled ? nil : popup.index(atX: popup.convert(loc, from: self).x)
         guard idx != popup.selectedIndex else { return }
         popup.select(idx)
-        if idx != nil, haptics.level != .off { slideHaptic.selectionChanged() }
+        if idx != nil { haptics.selectionChanged() }
     }
 
     /// 长按选出的字符（大写 / 小写 / 带声调字母、标点）直接上屏，不经过拼音组合

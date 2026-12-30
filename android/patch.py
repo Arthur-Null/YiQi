@@ -220,7 +220,9 @@ patch("app/src/main/java/com/osfans/trime/ime/bar/ui/ClipboardSuggestionUi.kt",
       "            setColor(scope.color(\"text_back_color\"))\n"
       "            cornerRadius = ctx.dp(16).toFloat()\n"
       "        }\n")
-# C6: 浅色/深色按键增加轻微 1dp 底部立体阴影，贴近微信输入法与原生键盘质感
+# C6: 浅色/深色按键增加底部立体阴影，贴近微信输入法与原生键盘质感
+# F26：底影与细轮廓取主题配色 qi_key_shadow_color / qi_key_outline_color（浅色 0x33000000 底影 + 0x14000000 描边，
+# 深色保持 0x22000000 底影、描边透明），底影下移 1.2dp；描边约 0.5dp（至少 1px），压在键帽边缘内侧，按下态同样描边
 patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "        bg.setBounds(\n"
       "            paddingLeft,\n"
@@ -231,10 +233,10 @@ patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "        bg.draw(canvas)\n",
       "        if (!keyPressed) {\n"
       "            val sh = GradientDrawable().apply {\n"
-      "                setColor(0x22000000)\n"
+      "                setColor(qiChromeColor(\"qi_key_shadow_color\", 0x22000000))\n"
       "                k.roundCorner.takeIf { it > 0f }?.let { cornerRadius = dp(it) }\n"
       "            }\n"
-      "            val dy = dp(1)\n"
+      "            val dy = (dp(1.2f) + 0.5f).toInt()\n"
       "            sh.setBounds(paddingLeft, paddingTop + dy, width - paddingRight, height - paddingBottom + dy)\n"
       "            sh.draw(canvas)\n"
       "        }\n"
@@ -244,7 +246,23 @@ patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
       "            width - paddingRight,\n"
       "            height - paddingBottom,\n"
       "        )\n"
-      "        bg.draw(canvas)\n")
+      "        bg.draw(canvas)\n"
+      "        val qiOutline = qiChromeColor(\"qi_key_outline_color\", 0)\n"
+      "        if (qiOutline ushr 24 != 0) {\n"
+      "            val ol = GradientDrawable().apply {\n"
+      "                setColor(0)\n"
+      "                setStroke(maxOf(1, (dp(0.5f) + 0.5f).toInt()), qiOutline)\n"
+      "                k.roundCorner.takeIf { it > 0f }?.let { cornerRadius = dp(it) }\n"
+      "            }\n"
+      "            ol.setBounds(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)\n"
+      "            ol.draw(canvas)\n"
+      "        }\n")
+patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
+      "    private fun drawBackground(canvas: Canvas, k: Key) {\n",
+      "    private fun qiChromeColor(key: String, fallback: Int): Int =\n"
+      "        runCatching { com.osfans.trime.data.theme.ColorManager.getColor(key) }.getOrDefault(fallback)\n"
+      "\n"
+      "    private fun drawBackground(canvas: Canvas, k: Key) {\n")
 # C6: 修复按键字符不居中：无上方长按提示的按键不做垂直下移，全角标点与符号按字形墨迹边界精确居中
 # F20：下划线「_」不做墨迹居中，走字体基线，与居中的短横「-」高度区分（同 iOS KeyCell.opticalText）
 patch("app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt",
@@ -932,7 +950,7 @@ patch(POP + "PopupKeyboardUi.kt",
       "            markInactive(focusedIndex)\n"
       "            if (target >= 0) {\n"
       "                markFocus(target)\n"
-      "                com.osfans.trime.ime.keyboard.InputFeedbackManager.keyPressVibrate(root)\n"
+      "                com.osfans.trime.qi.QiHaptics.selection(root)\n"
       "            }\n"
       "            focusedIndex = target\n"
       "        }\n"
@@ -1655,14 +1673,14 @@ patch(KB + "Key.kt",
 patch(KB + "KeyView.kt",
       "theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = action)),",
       "theme.resolveAction(com.osfans.trime.data.theme.model.KeyActionToken.Inline(commit = if (action == \"换行\") \"\\n\" else action)),")
-# 气泡里的双字项（换行）用较小字号 14sp，单行完整显示（单字仍 popup_text_size）。
+# 气泡里的双字项（换行）用 16sp（F25：配合 1.65× 加宽格），单行完整显示（单字仍 popup_text_size）。
 # 注意 view(::AutoScaleTextView) { } 的接收者是 TextView，裸写 text 会取到 TextView 自己（此时为空）的文字，
 # 必须用 this@PopupKeyUi.text 取气泡项标签（F23-fix：QA 实测此前「换行」按 22sp 绘制只露出「换」）
 patch(POP + "PopupKeyboardUi.kt",
       "            textSize = theme.style.popupTextSize\n",
       "            textSize = this@PopupKeyUi.text.let { label ->\n"
       "                if (label.length > 1 && !label.startsWith(\"ic@\") && label.any { Character.isIdeographic(it.code) }) {\n"
-      "                    minOf(theme.style.popupTextSize, 14f)\n"
+      "                    minOf(theme.style.popupTextSize, 16f)\n"
       "                } else {\n"
       "                    theme.style.popupTextSize\n"
       "                }\n"
@@ -1674,6 +1692,72 @@ patch(POP + "PopupKeyboardUi.kt",
       "                        it.isNotEmpty() -> String(Character.toChars(it.codePointAt(0)))\n",
       "                        it.codePointCount(0, it.length) > 1 && it.any { c -> Character.isIdeographic(c.code) } -> it\n"
       "                        it.isNotEmpty() -> String(Character.toChars(it.codePointAt(0)))\n")
+# F25：长按气泡里含汉字的多字项（「换行」）格宽加到 popup_width 的 1.65 倍，与相邻格之间留 6dp 间隙并在中线画竖向细分隔线
+# （1dp 宽、格高 54%、浅 #E0E3E8 / 深 #45454A，按气泡底色亮度选），对标微信 w-hold；
+# 默认项（索引 1）中心仍对准被按键中心，再左右夹回屏内；命中按每格真实区间判定（两格之间含间隙以中线为界），不再 floor(x / keyWidth)
+patch(POP + "PopupKeyboardUi.kt",
+      "    override val offsetX = (((triggerBounds.width() - keyWidth) / 2) - (keyWidth * focusColumn)).let { ox ->\n"
+      "        val w = keyWidth * columnCount\n",
+      "    private fun qiIsWide(label: String) =\n"
+      "        !label.startsWith(\"ic@\") && label.codePointCount(0, label.length) > 1 && label.any { Character.isIdeographic(it.code) }\n"
+      "    private val qiColW = IntArray(columnCount) { if (columnCount > 1 && qiIsWide(labels[it])) (keyWidth * 1.65f).roundToInt() else keyWidth }\n"
+      "    private val qiGapW = ctx.dp(6)\n"
+      "    // qiHasGap[i]：第 i 格左侧有分隔间隙（加宽格与任一邻格之间）\n"
+      "    private val qiHasGap = BooleanArray(columnCount) { it > 0 && (qiColW[it] != keyWidth || qiColW[it - 1] != keyWidth) }\n"
+      "    private val qiColX = IntArray(columnCount).also { xs ->\n"
+      "        var acc = 0\n"
+      "        for (i in 0 until columnCount) {\n"
+      "            if (qiHasGap[i]) acc += qiGapW\n"
+      "            xs[i] = acc\n"
+      "            acc += qiColW[i]\n"
+      "        }\n"
+      "    }\n"
+      "    private val qiTotalW = if (columnCount == 0) 0 else qiColX[columnCount - 1] + qiColW[columnCount - 1]\n"
+      "    private var qiDividerColor = qiDividerColorFor()\n"
+      "    private val qiDividerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)\n"
+      "\n"
+      "    private fun qiDividerColorFor(): Int {\n"
+      "        val c = scope.colors.popupBackColor\n"
+      "        val luma = 0.299 * android.graphics.Color.red(c) + 0.587 * android.graphics.Color.green(c) + 0.114 * android.graphics.Color.blue(c)\n"
+      "        return if (luma < 128) 0xFF45454A.toInt() else 0xFFE0E3E8.toInt()\n"
+      "    }\n"
+      "\n"
+      "    private inner class QiDividerView : android.view.View(ctx) {\n"
+      "        override fun onDraw(canvas: android.graphics.Canvas) {\n"
+      "            val lw = ctx.dp(1).toFloat()\n"
+      "            val h = height * 0.54f\n"
+      "            val cx = width / 2f\n"
+      "            val top = (height - h) / 2f\n"
+      "            qiDividerPaint.color = qiDividerColor\n"
+      "            canvas.drawRect(cx - lw / 2f, top, cx + lw / 2f, top + h, qiDividerPaint)\n"
+      "        }\n"
+      "    }\n"
+      "\n"
+      "    private val qiDividers = (0 until columnCount).filter { qiHasGap[it] }.associateWith { QiDividerView() }\n"
+      "\n"
+      "    private fun qiColumnAt(x: Float): Int {\n"
+      "        for (i in 0 until columnCount - 1) {\n"
+      "            val boundary = (qiColX[i] + qiColW[i] + qiColX[i + 1]) / 2f\n"
+      "            if (x < boundary) return i\n"
+      "        }\n"
+      "        return (columnCount - 1).coerceAtLeast(0)\n"
+      "    }\n"
+      "\n"
+      "    override val offsetX = ((triggerBounds.width() / 2) - (qiColX[focusColumn] + qiColW[focusColumn] / 2)).let { ox ->\n"
+      "        val w = qiTotalW\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "            else -> limitIndex(floor(x / keyWidth).toInt(), columnCount)\n",
+      "            else -> qiColumnAt(x)\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "                            add(keyUi.root, lParams(keyWidth, keyHeight))\n",
+      "                            qiDividers[j]?.let { add(it, lParams(qiGapW, keyHeight)) }\n"
+      "                            add(keyUi.root, lParams(qiColW[j], keyHeight))\n")
+patch(POP + "PopupKeyboardUi.kt",
+      "        focusBackground.setColor(scope.colors.hilitedPopupBackColor)\n        keyUis.forEachIndexed",
+      "        focusBackground.setColor(scope.colors.hilitedPopupBackColor)\n"
+      "        qiDividerColor = qiDividerColorFor()\n"
+      "        qiDividers.values.forEach { it.invalidate() }\n"
+      "        keyUis.forEachIndexed")
 # 3. 九宫格左栏 qi_left_stack：上三行左列的按键（@ % - +）按顺序把上三行总高等分，键间保留 vertical_gap
 patch("app/src/main/java/com/osfans/trime/data/theme/model/TextKeyboard.kt",
       "    val asciiKeyboard: String = \"\",\n",
@@ -1712,6 +1796,57 @@ patch(KB + "CommonKeyboardActionListener.kt",
       "                        if (action.select.isNotEmpty()) keyboardWindow.switchKeyboard(action.select, qiInheritAscii = true)\n"
       "                        false\n"
       "                    }\n")
+
+# F26：按键触感 3 档（关闭 / 轻柔 / 标准，默认轻柔，见 qi/QiHaptics.kt），与 iOS 主 App「按键触感」1:1。
+# 所有震动入口（按下、长按、退格「清空」预览、候选长按）统一经 keyPressVibrate 交给 QiHaptics 按档位与波形处理；
+# 按下震动跟随档位（关闭时 QiHaptics 直接返回），抬手 / 连发震动固定不开（不再读 Trime 的三个开关，避免默认全关或遗留开启）
+patch(KB + "InputFeedbackManager.kt",
+      "        if (!vibrateOnKeyPress) return\n"
+      "        val duration: Long = vibrationDuration.toLong()\n"
+      "        val hfc =\n"
+      "            if (longPress) {\n"
+      "                HapticFeedbackConstants.LONG_PRESS\n"
+      "            } else {\n"
+      "                HapticFeedbackConstants.KEYBOARD_TAP\n"
+      "            }\n"
+      "\n"
+      "        if (duration != 0L) { // use vibrator\n"
+      "            if (hasAmplitudeControl && vibrationAmplitude != 0) {\n"
+      "                vibrator.vibrate(VibrationEffect.createOneShot(duration, vibrationAmplitude))\n"
+      "            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
+      "                val ve = VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)\n"
+      "                vibrator.vibrate(ve)\n"
+      "            } else {\n"
+      "                @Suppress(\"DEPRECATION\")\n"
+      "                vibrator.vibrate(duration)\n"
+      "            }\n"
+      "        } else {\n"
+      "            @Suppress(\"DEPRECATION\")\n"
+      "            val flags =\n"
+      "                HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING\n"
+      "            view.performHapticFeedback(hfc, flags)\n"
+      "        }\n"
+      "    }\n",
+      "        com.osfans.trime.qi.QiHaptics.keyPress(view, longPress)\n"
+      "    }\n")
+patch(KB + "InputFeedbackManager.kt",
+      "    private val hasAmplitudeControl =\n"
+      "        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) &&\n"
+      "            vibrator.hasAmplitudeControl()\n"
+      "\n"
+      "    private val vibrateOnKeyPress by keyboardPrefs.vibrateOnKeyPress\n"
+      "    private val vibrationDuration by keyboardPrefs.vibrationDuration\n"
+      "    private val vibrationAmplitude by keyboardPrefs.vibrationAmplitude\n"
+      "\n",
+      "")
+patch(KB + "GestureFrame.kt",
+      "        private val vibrateOnKeyPress by AppPrefs.defaultInstance().keyboard.vibrateOnKeyPress\n"
+      "        private val vibrateOnKeyRelease by AppPrefs.defaultInstance().keyboard.vibrateOnKeyRelease\n"
+      "        private val vibrateOnKeyRepeat by AppPrefs.defaultInstance().keyboard.vibrateOnKeyRepeat\n",
+      "        // F26：按下震动交给 QiHaptics 按「按键触感」档位决定（关闭时静默）；抬手 / 连发震动不开\n"
+      "        private val vibrateOnKeyPress = true\n"
+      "        private val vibrateOnKeyRelease = false\n"
+      "        private val vibrateOnKeyRepeat = false\n")
 
 # C6: 界面中统一称「一炁输入法」
 for rel, pairs in {

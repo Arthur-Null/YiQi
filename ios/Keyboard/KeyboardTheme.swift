@@ -33,18 +33,27 @@ enum KeyboardTheme {
     static let pillBack = dynamic(light: 0xFFFFFF, dark: 0x2E2E30)
 
     static let keyCornerRadius: CGFloat = 6
+    // F26 键帽轮廓（tokens.json mobileKeyboard.keyChrome）：浅色底影加深到 0.22、偏移 (0, 1)，并加 0.5pt 黑 6% 细描边，
+    // 让浅灰底上的白键边界清晰；深色维持原 0.13 底影、不描边，避免脏边
+    static let keyShadowOffset = CGSize(width: 0, height: 1)
+    static let keyShadowOpacityLight: Float = 0.22
+    static let keyShadowOpacityDark: Float = 0.13
+    static let keyOutlineWidth: CGFloat = 0.5
+    static let keyOutlineLight = UIColor.black.withAlphaComponent(0.06)
     static let clipboardPillRadius: CGFloat = 16
     static let topBarHeight: CGFloat = 42
-    // design/mobile-keyboard.json antiMistouch：对标微信输入法的舒适纵向键距（键高 48pt、行距 10pt），减少跨行误触
-    static let keyHeight: CGFloat = 48
+    // design/mobile-keyboard.json antiMistouch：对标微信输入法的纵向键距（行距 10pt，减少跨行误触）；
+    // F26：键高 48 → 44pt，393pt 屏上键帽宽高比约 0.77（对齐 iOS 微信 / 系统键盘的方正比例），按键区总高 218pt
+    static let keyHeight: CGFloat = 44
     static let horizontalGap: CGFloat = 5
     static let verticalGap: CGFloat = 10
     static let longPress: TimeInterval = 0.42
     static let clipboardSuggestionTimeout: Int64 = 100_000
 
     // 字号角色，取自 design/tokens.json mobileKeyboard.typography（iOS 列）
-    static let letterLowerSize: CGFloat = 22
-    static let letterUpperSize: CGFloat = 20.5
+    // F26：字母整体饱满一档（小写 22 → 23.5、大写 20.5 → 22；中文态键帽显示大写，用 letterUpper）
+    static let letterLowerSize: CGFloat = 23.5
+    static let letterUpperSize: CGFloat = 22
     static let hintSize: CGFloat = 9
     static let digitsSize: CGFloat = 20
     static let functionLatinSize: CGFloat = 15

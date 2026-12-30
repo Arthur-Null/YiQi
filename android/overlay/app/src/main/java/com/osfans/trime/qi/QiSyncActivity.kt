@@ -44,6 +44,7 @@ class QiSyncActivity : AppCompatActivity() {
     private lateinit var updateStatus: TextView
     private lateinit var segFlypy: TextView
     private lateinit var segQuanpin: TextView
+    private val hapticSegs = mutableMapOf<QiHaptics.Level, TextView>()
 
     private val isDark: Boolean
         get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -193,6 +194,42 @@ class QiSyncActivity : AppCompatActivity() {
         )
         col.addView(schemeCard)
         updateSchemeSegment(currentScheme())
+
+        // F26：按键触感卡片（关闭 / 轻柔 / 标准，默认轻柔），与 iOS 主 App「按键触感」分段控件一致，切换立即生效
+        val hapticCard = card()
+        hapticCard.addView(label("按键触感", 16f, cText, true))
+        val hapticSeg = horizontal().apply {
+            background = roundBg(cFieldBg, 10f, cBorder, 1)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) }
+        }
+        for (level in QiHaptics.Level.entries) {
+            val seg = TextView(this).apply {
+                text = level.title
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(9), 0, dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    QiHaptics.setLevel(this@QiSyncActivity, level)
+                    updateHapticSegment(level)
+                    QiHaptics.keyPress(this)
+                }
+            }
+            hapticSegs[level] = seg
+            hapticSeg.addView(seg)
+        }
+        hapticCard.addView(hapticSeg)
+        hapticCard.addView(
+            label("打字时的轻微震动，切换后立即生效。", 12.5f, cSub).apply {
+                setPadding(0, dp(10), 0, 0)
+            },
+        )
+        col.addView(hapticCard)
+        updateHapticSegment(QiHaptics.level(this))
 
         // C3, C5, C7: 剪贴板同步卡片
         val syncCard = card()
@@ -410,6 +447,15 @@ class QiSyncActivity : AppCompatActivity() {
     private fun chooseScheme(id: String) {
         requestScheme(id)
         updateSchemeSegment(id)
+    }
+
+    private fun updateHapticSegment(current: QiHaptics.Level) {
+        for ((level, seg) in hapticSegs) {
+            val on = level == current
+            seg.background = if (on) roundBg(cAccent, 8f) else null
+            seg.setTextColor(if (on) Color.WHITE else cText)
+            seg.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+        }
     }
 
     private fun updateSchemeSegment(current: String) {

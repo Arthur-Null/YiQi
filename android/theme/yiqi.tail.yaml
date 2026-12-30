@@ -2,6 +2,8 @@ preset_keyboards:
   default:
     name: 一炁 26 键
     ascii_mode: 0
+    # F26：中文态字母键帽显示大写（同微信，仅视觉：发给 Rime 的仍是小写键码）；英文态按 Shift 显示大小写
+    label_transform: uppercase
     width: 10
     height: 40
     keys:
