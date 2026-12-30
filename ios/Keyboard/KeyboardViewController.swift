@@ -325,7 +325,14 @@ final class KeyboardViewController: UIInputViewController {
         topBar.onDismissKeyboard = { [weak self] in self?.dismissKeyboard() }
 
         keyboardView.onLetter = { [weak self] letter in self?.handleLetter(letter) }
-        keyboardView.onDirectText = { [weak self] text in self?.handleDirectText(text) }
+        // F24：键盘面板上的独立「换行」入口（123 页 / 全符号页换行键、逗号句号气泡「换行」）统一传来 "\n"，
+        // 在此入口改发单个 CR（U+000D）：微信等聊天框按 replacementText == "\n" 拦截为发送，CR 不被拦截而仍是换行
+        // （与开源 iOS Rime 输入法 Hamster 的 #换行 做法一致）。CR 无反馈时也不补发 LF，否则仍会触发发送。
+        // 只在本入口映射：剪贴板气泡 / 剪贴板面板粘贴直接调 handleDirectText，多行文本保留原 "\n"；
+        // 右下角动态回车走 onReturn / handleReturn，空闲态仍发 "\n"。
+        keyboardView.onDirectText = { [weak self] text in
+            self?.handleDirectText(text == "\n" ? "\r" : text)
+        }
         keyboardView.onBackspace = { [weak self] in self?.handleBackspace() }
         keyboardView.onSpace = { [weak self] in self?.handleSpace() }
         keyboardView.onReturn = { [weak self] in self?.handleReturn() }
